@@ -1,0 +1,448 @@
+package com.example.ui
+
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiDiagnosisResult
+import com.example.data.AiMarketingDraft
+import com.example.data.CampaignStatus
+import com.example.data.ChatMessage
+import com.example.data.MarketingCampaign
+import com.example.data.NagdaAiService
+import com.example.data.NagdaDataSource
+import com.example.data.SosRequest
+import com.example.data.SosStatus
+import com.example.data.SubscriptionTier
+import com.example.data.TechCandidate
+import com.example.data.UiState
+import com.example.data.UserProfile
+import com.example.data.Vehicle
+import com.example.data.WalletTransaction
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+private const val TAG = "NagdaViewModel"
+
+class NagdaViewModel(
+    private val repository: NagdaDataSource,
+    private val aiService: NagdaAiService,
+    private val currentDisplayName: String
+) : ViewModel() {
+
+    private fun <T> Flow<T>.asUiStateFlow(): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                emit(UiState.Error(rootError.localizedMessage ?: "تعذر مزامنة البيانات حالياً"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+
+    val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile().asUiStateFlow()
+    val vehiclesState: StateFlow<UiState<List<Vehicle>>> = repository.observeVehicles().asUiStateFlow()
+    val sosRequestsState: StateFlow<UiState<List<SosRequest>>> = repository.observeSosRequests().asUiStateFlow()
+    val chatMessagesState: StateFlow<UiState<List<ChatMessage>>> = repository.observeChatMessages().asUiStateFlow()
+    val campaignsState: StateFlow<UiState<List<MarketingCampaign>>> = repository.observeCampaigns().asUiStateFlow()
+    val transactionsState: StateFlow<UiState<List<WalletTransaction>>> = repository.observeTransactions().asUiStateFlow()
+
+    private val _selectedDistrict = MutableStateFlow("مدينة نصر")
+    val selectedDistrict: StateFlow<String> = _selectedDistrict.asStateFlow()
+
+    private val _diagnosisState = MutableStateFlow<UiState<AiDiagnosisResult>>(UiState.Idle)
+    val diagnosisState: StateFlow<UiState<AiDiagnosisResult>> = _diagnosisState.asStateFlow()
+
+    private val _marketingDraftState = MutableStateFlow<UiState<AiMarketingDraft>>(UiState.Idle)
+    val marketingDraftState: StateFlow<UiState<AiMarketingDraft>> = _marketingDraftState.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureUserProfile(currentDisplayName)
+                .onFailure { _snackbarEvents.tryEmit("تعذر تهيئة الملف الشخصي: ${it.localizedMessage}") }
+        }
+    }
+
+    fun selectDistrict(district: String) {
+        _selectedDistrict.value = district
+        viewModelScope.launch {
+            repository.updateProfileFields(district = district)
+        }
+    }
+
+    fun updatePreferredRole(roleKey: String) {
+        viewModelScope.launch {
+            repository.updateProfileFields(preferredRole = roleKey)
+        }
+    }
+
+    fun notifyMessage(msg: String) {
+        _snackbarEvents.tryEmit(msg)
+    }
+
+    fun clearDiagnosis() {
+        _diagnosisState.value = UiState.Idle
+    }
+
+    fun clearMarketingDraft() {
+        _marketingDraftState.value = UiState.Idle
+    }
+
+    // --- AI Diagnosis ---
+    fun runAiDiagnosis(
+        description: String,
+        faultCategory: String,
+        vehicleLabel: String,
+        photoBitmap: Bitmap?
+    ) {
+        val cleanDesc = description.trim().ifBlank { "المشكلة المحددة: $faultCategory في السيارة" }
+        _diagnosisState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val result = aiService.diagnoseBreakdown(
+                    description = cleanDesc,
+                    faultCategory = faultCategory,
+                    vehicleLabel = vehicleLabel.ifBlank { "سيارة خاصة" },
+                    district = _selectedDistrict.value,
+                    photoBitmap = photoBitmap
+                )
+                _diagnosisState.value = UiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Diagnosis timed out", e)
+                _diagnosisState.value = UiState.Error("انتهت مهلة تحليل الذكاء الاصطناعي. حاول مرة أخرى.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Diagnosis failed", e)
+                _diagnosisState.value = UiState.Error(e.localizedMessage ?: "تعذر تحليل العطل بالذكاء الاصطناعي.")
+            }
+        }
+    }
+
+    // --- AI Marketing Studio ---
+    fun generateMarketingContent(
+        topic: String,
+        platform: String,
+        targetDistrict: String
+    ) {
+        if (topic.isBlank()) {
+            _snackbarEvents.tryEmit("اكتب فكرة الحملة أو العرض أولاً.")
+            return
+        }
+        _marketingDraftState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val draft = aiService.generateMarketingCampaign(
+                    topic = topic.trim(),
+                    platform = platform,
+                    targetDistrict = targetDistrict
+                )
+                _marketingDraftState.value = UiState.Success(draft)
+                repository.saveCampaign(topic, platform, targetDistrict, draft)
+                    .onSuccess { _snackbarEvents.tryEmit("تم توليد الحملة وحفظها في السجل ✅") }
+                    .onFailure { _snackbarEvents.tryEmit("تم التوليد ولكن تعذر الحفظ: ${it.localizedMessage}") }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Marketing generation timed out", e)
+                _marketingDraftState.value = UiState.Error("انتهت مهلة توليد المحتوى. يرجى المحاولة مجدداً.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Marketing generation failed", e)
+                _marketingDraftState.value = UiState.Error(e.localizedMessage ?: "تعذر توليد المحتوى التسويقي.")
+            }
+        }
+    }
+
+    fun updateCampaignStatus(campaignId: String, status: CampaignStatus) {
+        viewModelScope.launch {
+            repository.updateCampaignStatus(campaignId, status)
+                .onSuccess { _snackbarEvents.tryEmit("تم تحديث حالة الحملة إلى: ${status.labelAr}") }
+                .onFailure { _snackbarEvents.tryEmit("فشل تحديث الحملة: ${it.localizedMessage}") }
+        }
+    }
+
+    // --- Vehicles ---
+    fun addVehicle(brand: String, model: String, year: Long, fuelType: String, plateNumber: String, color: String?) {
+        if (brand.isBlank() || model.isBlank() || plateNumber.isBlank()) {
+            _snackbarEvents.tryEmit("يرجى استكمال الماركة والموديل ورقم اللوحة.")
+            return
+        }
+        viewModelScope.launch {
+            repository.addVehicle(brand, model, year, fuelType, plateNumber, color)
+                .onSuccess { _snackbarEvents.tryEmit("تمت إضافة السيارة بنجاح") }
+                .onFailure { _snackbarEvents.tryEmit("تعذر إضافة السيارة: ${it.localizedMessage}") }
+        }
+    }
+
+    fun deleteVehicle(vehicleId: String) {
+        viewModelScope.launch {
+            repository.deleteVehicle(vehicleId)
+                .onSuccess { _snackbarEvents.tryEmit("تم حذف السيارة") }
+                .onFailure { _snackbarEvents.tryEmit("فشل الحذف: ${it.localizedMessage}") }
+        }
+    }
+
+    // --- SOS Requests ---
+    fun createSosTicket(
+        vehicleLabel: String,
+        landmark: String,
+        faultCategory: String,
+        descriptionText: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationLink: String? = null,
+        mediaSummary: String? = null,
+        obdCodes: String? = null
+    ) {
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val diagnosis = (_diagnosisState.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            repository.createSosRequest(
+                vehicleLabel = vehicleLabel,
+                districtName = _selectedDistrict.value,
+                landmark = landmark,
+                faultCategory = faultCategory,
+                descriptionText = descriptionText,
+                diagnosis = diagnosis,
+                currentWalletBalance = currentBalance,
+                latitude = latitude,
+                longitude = longitude,
+                locationLink = locationLink,
+                mediaSummary = mediaSummary,
+                obdCodes = obdCodes
+            ).onSuccess {
+                _snackbarEvents.tryEmit("بدأ البحث عن أقرب فني متخصص في ${_selectedDistrict.value}…")
+                _diagnosisState.value = UiState.Idle
+            }.onFailure {
+                _snackbarEvents.tryEmit("تعذر إرسال نداء الاستغاثة: ${it.localizedMessage}")
+            }
+        }
+    }
+
+    fun assignMatchedTechnician(request: SosRequest, candidate: TechCandidate) {
+        viewModelScope.launch {
+            repository.updateSosStatus(
+                requestId = request.id,
+                newStatus = SosStatus.ASSIGNED,
+                assignedTechName = "${candidate.name} - ${candidate.specialty}",
+                assignedEtaMin = candidate.etaMinutes.toLong(),
+                delayedFlag = false
+            ).onSuccess {
+                repository.sendChatMessage(
+                    requestId = request.id,
+                    senderRole = "SYSTEM",
+                    rawText = "تم تأكيد المطابقة مع ${candidate.name} (${candidate.vehicleMode} - وصول خلال ${candidate.etaMinutes} دقيقة)."
+                )
+                _snackbarEvents.tryEmit("تم اختيار ${candidate.name} بنجاح! الوصول المتوقع خلال ${candidate.etaMinutes} دقيقة ✅")
+            }
+        }
+    }
+
+    fun cancelSearchingRequest(request: SosRequest) {
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val refund = request.dispatchFeeEgp + request.scooterFeeEgp
+        viewModelScope.launch {
+            repository.updateSosStatus(
+                requestId = request.id,
+                newStatus = SosStatus.CANCELLED,
+                escrowHeld = false
+            ).onSuccess {
+                repository.updateProfileFields(
+                    walletDeltaEgp = refund,
+                    currentWalletBalance = currentBalance
+                )
+                repository.addWalletTransaction(
+                    title = "استرجاع عربون البحث بعد الإلغاء",
+                    amountEgp = refund,
+                    txType = "ESCROW_RELEASE",
+                    referenceId = request.id
+                )
+                _snackbarEvents.tryEmit("تم إلغاء البحث وإرجاع عربون الجدية ($refund ج.م) لمحفظتك.")
+            }
+        }
+    }
+
+    fun verifyArrivalOtp(request: SosRequest, enteredOtp: String): Boolean {
+        return if (enteredOtp.trim() == request.arrivalOtp) {
+            viewModelScope.launch {
+                repository.updateSosStatus(
+                    requestId = request.id,
+                    newStatus = SosStatus.ARRIVED,
+                    escrowHeld = false,
+                    delayedFlag = false
+                ).onSuccess {
+                    repository.addWalletTransaction(
+                        title = "تحرير عربون الانتقال بعد كود OTP",
+                        amountEgp = request.dispatchFeeEgp,
+                        txType = "ESCROW_RELEASE",
+                        referenceId = request.id
+                    )
+                    _snackbarEvents.tryEmit("تم التحقق من الكود! تم تأكيد الوصول وصرف عربون الانتقال.")
+                }.onFailure {
+                    _snackbarEvents.tryEmit("خطأ في تحديث الحالة: ${it.localizedMessage}")
+                }
+            }
+            true
+        } else {
+            _snackbarEvents.tryEmit("كود التحقق غير صحيح! اطلب الكود المكون من 4 أرقام من شاشة العميل.")
+            false
+        }
+    }
+
+    fun completeSosJob(request: SosRequest, repairAmountEgp: Long) {
+        val safeAmount = repairAmountEgp.coerceAtLeast(100L)
+        val commission = (safeAmount * 15) / 100
+        val netTechPayout = (safeAmount + request.dispatchFeeEgp) - commission
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        viewModelScope.launch {
+            repository.updateSosStatus(
+                requestId = request.id,
+                newStatus = SosStatus.COMPLETED,
+                repairTotalEgp = safeAmount,
+                escrowHeld = false,
+                warrantyActive = true,
+                delayedFlag = false
+            ).onSuccess {
+                repository.addWalletTransaction(
+                    title = "صافي أرباح عملية #${request.id.takeLast(4)}",
+                    amountEgp = netTechPayout,
+                    txType = "PAYOUT",
+                    referenceId = request.id
+                )
+                repository.addWalletTransaction(
+                    title = "عمولة تشغيل المنصة (15%)",
+                    amountEgp = -commission,
+                    txType = "COMMISSION",
+                    referenceId = request.id
+                )
+                repository.updateProfileFields(
+                    walletDeltaEgp = netTechPayout,
+                    currentWalletBalance = currentBalance
+                )
+                _snackbarEvents.tryEmit("تم إغلاق الفاتورة الإلكترونية وتفعيل ضمان 7 أيام للعميل 🛡️")
+            }.onFailure {
+                _snackbarEvents.tryEmit("تعذر إغلاق الفاتورة: ${it.localizedMessage}")
+            }
+        }
+    }
+
+    fun flagDelayedIncident(request: SosRequest) {
+        viewModelScope.launch {
+            repository.updateSosStatus(
+                requestId = request.id,
+                newStatus = request.statusEnum,
+                delayedFlag = true
+            ).onSuccess {
+                _snackbarEvents.tryEmit("تم تصعيد الطلب لغرفة العمليات وتفعيل إنذار المتابعة باللون الأحمر.")
+            }
+        }
+    }
+
+    fun reassignTicket(request: SosRequest, newTechName: String) {
+        viewModelScope.launch {
+            repository.updateSosStatus(
+                requestId = request.id,
+                newStatus = SosStatus.ASSIGNED,
+                delayedFlag = false,
+                assignedTechName = newTechName,
+                assignedEtaMin = 12L
+            ).onSuccess {
+                repository.sendChatMessage(
+                    requestId = request.id,
+                    senderRole = "SYSTEM",
+                    rawText = "قامت غرفة العمليات بإعادة توجيه الطلب إلى $newTechName (الوصول خلال 12 دقيقة)."
+                )
+                _snackbarEvents.tryEmit("تمت إعادة توجيه الطلب فوراً إلى $newTechName ✅")
+            }
+        }
+    }
+
+    fun rateTicket(requestId: String, rating: Int, comment: String) {
+        viewModelScope.launch {
+            repository.rateSosRequest(requestId, rating, comment)
+                .onSuccess { _snackbarEvents.tryEmit("شكراً لتقييمك! تم حفظ التقييم بنجاح.") }
+                .onFailure { _snackbarEvents.tryEmit("تعذر حفظ التقييم: ${it.localizedMessage}") }
+        }
+    }
+
+    fun sendProtectedChat(requestId: String, senderRole: String, text: String) {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            repository.sendChatMessage(requestId, senderRole, text)
+                .onSuccess { flagged ->
+                    if (flagged) {
+                        _snackbarEvents.tryEmit("🛡️ تم حجب رقم هاتف أو رابط تلقائياً لحماية حقك وضمان الـ 7 أيام.")
+                    }
+                }
+                .onFailure { _snackbarEvents.tryEmit("فشل إرسال الرسالة: ${it.localizedMessage}") }
+        }
+    }
+
+    fun updateKycSubmitted() {
+        viewModelScope.launch {
+            repository.updateProfileFields(kycStatus = "UNDER_REVIEW")
+                .onSuccess { _snackbarEvents.tryEmit("تم رفع مستند التحقق وجاري مراجعته من لوحة التحكم.") }
+        }
+    }
+
+    fun selectSubscriptionTier(tier: SubscriptionTier) {
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        viewModelScope.launch {
+            repository.updateProfileFields(
+                subscriptionTier = tier.name,
+                walletDeltaEgp = -tier.monthlyEgp.toLong(),
+                currentWalletBalance = currentBalance
+            ).onSuccess {
+                if (tier.monthlyEgp > 0) {
+                    repository.addWalletTransaction(
+                        title = "تفعيل باقة ${tier.labelAr}",
+                        amountEgp = -tier.monthlyEgp.toLong(),
+                        txType = "SUBSCRIPTION",
+                        referenceId = tier.name
+                    )
+                }
+                _snackbarEvents.tryEmit("تم تفعيل باقة ${tier.labelAr} بنجاح ✅")
+            }
+        }
+    }
+
+    fun topUpWallet(amountEgp: Long) {
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        viewModelScope.launch {
+            repository.updateProfileFields(
+                walletDeltaEgp = amountEgp,
+                currentWalletBalance = currentBalance
+            ).onSuccess {
+                repository.addWalletTransaction(
+                    title = "شحن رصيد المحفظة (Paymob / فوري)",
+                    amountEgp = amountEgp,
+                    txType = "TOPUP",
+                    referenceId = "topup_${System.currentTimeMillis() / 1000}"
+                )
+                _snackbarEvents.tryEmit("تم شحن $amountEgp ج.م في المحفظة بنجاح")
+            }
+        }
+    }
+}

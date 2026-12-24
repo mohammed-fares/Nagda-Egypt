@@ -1,0 +1,6 @@
+{
+  "name": "نجدة إيجيبت",
+  "description": "المنظومة الذكية لإدارة الصيانة السريعة للطرق وخدمات السيارات والتنقل الفوري في القاهرة الكبرى، مع تشخيص الأعطال واستوديو التسويق بالذكاء الاصطناعي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

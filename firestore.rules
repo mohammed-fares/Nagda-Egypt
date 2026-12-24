@@ -1,0 +1,234 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidTimestamp(ts) { return ts is timestamp && ts <= request.time; }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+        data.preferredRole in ['CUSTOMER', 'TECHNICIAN', 'ADMIN'] &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.cancellationCount is int && data.cancellationCount >= 0 && data.cancellationCount <= 1000 &&
+        data.kycStatus in ['PENDING', 'UNDER_REVIEW', 'VERIFIED'] &&
+        data.subscriptionTier in ['NONE', 'SILVER', 'GOLD'] &&
+        data.walletBalanceEgp is int && data.walletBalanceEgp >= 0 && data.walletBalanceEgp <= 1000000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVehicle(data) {
+      return data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 50 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 60 &&
+        data.year is int && data.year >= 1970 && data.year <= 2030 &&
+        data.fuelType in ['PETROL', 'DIESEL', 'HYBRID', 'ELECTRIC', 'GAS'] &&
+        data.plateNumber is string && data.plateNumber.size() >= 1 && data.plateNumber.size() <= 30 &&
+        (!('color' in data) || data.color == null || (data.color is string && data.color.size() <= 40)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSosRequest(data) {
+      return data.vehicleLabel is string && data.vehicleLabel.size() >= 1 && data.vehicleLabel.size() <= 120 &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+        data.landmark is string && data.landmark.size() >= 1 && data.landmark.size() <= 160 &&
+        data.faultCategory is string && data.faultCategory.size() >= 1 && data.faultCategory.size() <= 60 &&
+        data.descriptionText is string && data.descriptionText.size() >= 1 && data.descriptionText.size() <= 1000 &&
+        (!('aiDiagnosis' in data) || data.aiDiagnosis == null || (data.aiDiagnosis is string && data.aiDiagnosis.size() <= 1500)) &&
+        (!('aiEstimatedEgp' in data) || data.aiEstimatedEgp == null || (data.aiEstimatedEgp is string && data.aiEstimatedEgp.size() <= 100)) &&
+        (!('aiUrgency' in data) || data.aiUrgency == null || (data.aiUrgency is string && data.aiUrgency.size() <= 40)) &&
+        (!('aiRecommendedRole' in data) || data.aiRecommendedRole == null || (data.aiRecommendedRole is string && data.aiRecommendedRole.size() <= 80)) &&
+        (!('aiSafetyTip' in data) || data.aiSafetyTip == null || (data.aiSafetyTip is string && data.aiSafetyTip.size() <= 500)) &&
+        data.arrivalOtp is string && data.arrivalOtp.size() == 4 && data.arrivalOtp.matches('^[0-9]{4}$') &&
+        data.status in ['SEARCHING', 'ASSIGNED', 'ARRIVED', 'COMPLETED', 'CANCELLED'] &&
+        (!('assignedTechName' in data) || data.assignedTechName == null || (data.assignedTechName is string && data.assignedTechName.size() <= 80)) &&
+        (!('assignedTechPhoneMasked' in data) || data.assignedTechPhoneMasked == null || (data.assignedTechPhoneMasked is string && data.assignedTechPhoneMasked.size() <= 30)) &&
+        (!('assignedTechEtaMin' in data) || data.assignedTechEtaMin == null || (data.assignedTechEtaMin is int && data.assignedTechEtaMin >= 0 && data.assignedTechEtaMin <= 180)) &&
+        data.slaDeadlineMinutes is int && data.slaDeadlineMinutes >= 5 && data.slaDeadlineMinutes <= 180 &&
+        data.dispatchFeeEgp is int && data.dispatchFeeEgp >= 0 && data.dispatchFeeEgp <= 50000 &&
+        data.scooterFeeEgp is int && data.scooterFeeEgp >= 0 && data.scooterFeeEgp <= 10000 &&
+        data.repairTotalEgp is int && data.repairTotalEgp >= 0 && data.repairTotalEgp <= 500000 &&
+        data.escrowHeld is bool &&
+        data.warrantyActive is bool &&
+        (!('delayedFlag' in data) || data.delayedFlag == null || data.delayedFlag is bool) &&
+        (!('customerRating' in data) || data.customerRating == null || (data.customerRating is int && data.customerRating >= 0 && data.customerRating <= 5)) &&
+        (!('ratingComment' in data) || data.ratingComment == null || (data.ratingComment is string && data.ratingComment.size() <= 400)) &&
+        (!('latitude' in data) || data.latitude == null || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || data.longitude == null || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+        (!('locationLink' in data) || data.locationLink == null || (data.locationLink is string && data.locationLink.size() <= 300)) &&
+        (!('mediaSummary' in data) || data.mediaSummary == null || (data.mediaSummary is string && data.mediaSummary.size() <= 200)) &&
+        (!('obdCodes' in data) || data.obdCodes == null || (data.obdCodes is string && data.obdCodes.size() <= 200)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.requestId is string && data.requestId.size() >= 1 && data.requestId.size() <= 128 &&
+        data.senderRole in ['CUSTOMER', 'TECHNICIAN', 'SYSTEM'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
+        data.flaggedFraud is bool &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMarketingCampaign(data) {
+      return data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 200 &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 60 &&
+        data.campaignType in ['ORGANIC', 'PAID'] &&
+        data.targetDistrict is string && data.targetDistrict.size() >= 1 && data.targetDistrict.size() <= 80 &&
+        data.copyText is string && data.copyText.size() >= 1 && data.copyText.size() <= 2000 &&
+        data.reelScript is string && data.reelScript.size() >= 1 && data.reelScript.size() <= 2500 &&
+        data.ctaText is string && data.ctaText.size() >= 1 && data.ctaText.size() <= 200 &&
+        data.estimatedRoiTag is string && data.estimatedRoiTag.size() >= 1 && data.estimatedRoiTag.size() <= 120 &&
+        data.publishSlot is string && data.publishSlot.size() >= 1 && data.publishSlot.size() <= 120 &&
+        data.status in ['DRAFT', 'SCHEDULED', 'PUBLISHED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWalletTransaction(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.amountEgp is int && data.amountEgp >= -100000 && data.amountEgp <= 100000 &&
+        data.txType in ['ESCROW_HOLD', 'ESCROW_RELEASE', 'PAYOUT', 'COMMISSION', 'SUBSCRIPTION', 'SCOOTER_FEE', 'TOPUP'] &&
+        data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- User Profile ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'district', 'preferredRole', 'rating', 'cancellationCount', 'kycStatus', 'subscriptionTier', 'walletBalanceEgp', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'phone', 'district', 'preferredRole', 'rating', 'cancellationCount', 'kycStatus', 'subscriptionTier', 'walletBalanceEgp', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'district', 'preferredRole', 'kycStatus', 'subscriptionTier', 'walletBalanceEgp', 'cancellationCount', 'rating', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Vehicles ---
+      match /vehicles/{vehicleId} {
+        allow get: if isOwner(userId) && isValidId(vehicleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(vehicleId) &&
+          incoming().keys().hasAll(['brand', 'model', 'year', 'fuelType', 'plateNumber', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['brand', 'model', 'year', 'fuelType', 'plateNumber', 'color', 'createdAt', 'updatedAt']) &&
+          isValidVehicle(incoming());
+
+        allow update: if isOwner(userId) &&
+          isValidId(vehicleId) &&
+          isValidVehicle(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['brand', 'model', 'year', 'fuelType', 'plateNumber', 'color', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(vehicleId);
+      }
+
+      // --- SOS Requests ---
+      match /sosRequests/{requestId} {
+        allow get: if isOwner(userId) && isValidId(requestId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(requestId) &&
+          incoming().keys().hasAll(['vehicleLabel', 'district', 'landmark', 'faultCategory', 'descriptionText', 'arrivalOtp', 'status', 'slaDeadlineMinutes', 'dispatchFeeEgp', 'scooterFeeEgp', 'repairTotalEgp', 'escrowHeld', 'warrantyActive', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['vehicleLabel', 'district', 'landmark', 'faultCategory', 'descriptionText', 'aiDiagnosis', 'aiEstimatedEgp', 'aiUrgency', 'aiRecommendedRole', 'aiSafetyTip', 'arrivalOtp', 'status', 'assignedTechName', 'assignedTechPhoneMasked', 'assignedTechEtaMin', 'slaDeadlineMinutes', 'dispatchFeeEgp', 'scooterFeeEgp', 'repairTotalEgp', 'escrowHeld', 'warrantyActive', 'delayedFlag', 'customerRating', 'ratingComment', 'latitude', 'longitude', 'locationLink', 'mediaSummary', 'obdCodes', 'createdAt', 'updatedAt']) &&
+          isValidSosRequest(incoming());
+
+        allow update: if isOwner(userId) &&
+          isValidId(requestId) &&
+          isValidSosRequest(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().arrivalOtp == existing().arrivalOtp && (
+            // Non-terminal lifecycle transitions
+            (existing().status in ['SEARCHING', 'ASSIGNED', 'ARRIVED'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'assignedTechName', 'assignedTechPhoneMasked', 'assignedTechEtaMin',
+                'scooterFeeEgp', 'repairTotalEgp', 'escrowHeld', 'warrantyActive', 'delayedFlag',
+                'customerRating', 'ratingComment', 'updatedAt'
+              ])) ||
+            // Terminal COMPLETED tickets can only receive rating/comment
+            (existing().status == 'COMPLETED' &&
+              incoming().status == 'COMPLETED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['customerRating', 'ratingComment', 'updatedAt']))
+          );
+
+        allow delete: if isOwner(userId) && isValidId(requestId);
+      }
+
+      // --- Anti-Fraud Chat Messages ---
+      match /chatMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['requestId', 'senderRole', 'text', 'flaggedFraud', 'createdAt']) &&
+          incoming().keys().hasOnly(['requestId', 'senderRole', 'text', 'flaggedFraud', 'createdAt']) &&
+          isValidChatMessage(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // --- AI Marketing Campaigns ---
+      match /marketingCampaigns/{campaignId} {
+        allow get: if isOwner(userId) && isValidId(campaignId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(campaignId) &&
+          incoming().keys().hasAll(['topic', 'platform', 'campaignType', 'targetDistrict', 'copyText', 'reelScript', 'ctaText', 'estimatedRoiTag', 'publishSlot', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['topic', 'platform', 'campaignType', 'targetDistrict', 'copyText', 'reelScript', 'ctaText', 'estimatedRoiTag', 'publishSlot', 'status', 'createdAt', 'updatedAt']) &&
+          isValidMarketingCampaign(incoming());
+
+        allow update: if isOwner(userId) &&
+          isValidId(campaignId) &&
+          isValidMarketingCampaign(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'copyText', 'reelScript', 'publishSlot', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(campaignId);
+      }
+
+      // --- Wallet Ledger ---
+      match /walletTransactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(txId) &&
+          incoming().keys().hasAll(['title', 'amountEgp', 'txType', 'referenceId', 'createdAt']) &&
+          incoming().keys().hasOnly(['title', 'amountEgp', 'txType', 'referenceId', 'createdAt']) &&
+          isValidWalletTransaction(incoming());
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

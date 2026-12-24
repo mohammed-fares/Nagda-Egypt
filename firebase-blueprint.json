@@ -1,0 +1,151 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, KYC verification, subscription tier, and wallet balance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
+        "displayName": { "type": "string", "description": "Full display name." },
+        "phone": { "type": "string", "description": "Optional masked/user phone number." },
+        "district": { "type": "string", "description": "Primary Greater Cairo district." },
+        "preferredRole": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "ADMIN"] },
+        "rating": { "type": "number", "description": "Average user rating from 0 to 5." },
+        "cancellationCount": { "type": "integer", "description": "Fake/unjustified cancellation counter." },
+        "kycStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED"] },
+        "subscriptionTier": { "type": "string", "enum": ["NONE", "SILVER", "GOLD"] },
+        "walletBalanceEgp": { "type": "integer", "description": "Available EGP wallet balance." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "district", "preferredRole", "rating", "cancellationCount", "kycStatus", "subscriptionTier", "walletBalanceEgp", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Customer registered vehicle for faster roadside diagnostics and parts prep.",
+      "type": "object",
+      "properties": {
+        "brand": { "type": "string" },
+        "model": { "type": "string" },
+        "year": { "type": "integer" },
+        "fuelType": { "type": "string", "enum": ["PETROL", "DIESEL", "HYBRID", "ELECTRIC", "GAS"] },
+        "plateNumber": { "type": "string" },
+        "color": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brand", "model", "year", "fuelType", "plateNumber", "createdAt", "updatedAt"]
+    },
+    "SosRequest": {
+      "title": "SosRequest",
+      "description": "Roadside emergency SOS dispatch request with AI diagnosis, Arrival OTP, SLA timer, escrow, and 7-day warranty.",
+      "type": "object",
+      "properties": {
+        "vehicleLabel": { "type": "string" },
+        "district": { "type": "string" },
+        "landmark": { "type": "string" },
+        "faultCategory": { "type": "string" },
+        "descriptionText": { "type": "string" },
+        "aiDiagnosis": { "type": "string" },
+        "aiEstimatedEgp": { "type": "string" },
+        "aiUrgency": { "type": "string" },
+        "aiRecommendedRole": { "type": "string" },
+        "aiSafetyTip": { "type": "string" },
+        "arrivalOtp": { "type": "string" },
+        "status": { "type": "string", "enum": ["SEARCHING", "ASSIGNED", "ARRIVED", "COMPLETED", "CANCELLED"] },
+        "assignedTechName": { "type": "string" },
+        "assignedTechPhoneMasked": { "type": "string" },
+        "assignedTechEtaMin": { "type": "integer" },
+        "slaDeadlineMinutes": { "type": "integer" },
+        "dispatchFeeEgp": { "type": "integer" },
+        "scooterFeeEgp": { "type": "integer" },
+        "repairTotalEgp": { "type": "integer" },
+        "escrowHeld": { "type": "boolean" },
+        "warrantyActive": { "type": "boolean" },
+        "delayedFlag": { "type": "boolean" },
+        "customerRating": { "type": "integer" },
+        "ratingComment": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "locationLink": { "type": "string" },
+        "mediaSummary": { "type": "string" },
+        "obdCodes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleLabel", "district", "landmark", "faultCategory", "descriptionText", "arrivalOtp", "status", "slaDeadlineMinutes", "dispatchFeeEgp", "scooterFeeEgp", "repairTotalEgp", "escrowHeld", "warrantyActive", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Anti-fraud filtered chat message tied to an SOS ticket.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "SYSTEM"] },
+        "text": { "type": "string" },
+        "flaggedFraud": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "senderRole", "text", "flaggedFraud", "createdAt"]
+    },
+    "MarketingCampaign": {
+      "title": "MarketingCampaign",
+      "description": "AI Marketing Studio generated post or Reels script classified as ORGANIC or PAID.",
+      "type": "object",
+      "properties": {
+        "topic": { "type": "string" },
+        "platform": { "type": "string" },
+        "campaignType": { "type": "string", "enum": ["ORGANIC", "PAID"] },
+        "targetDistrict": { "type": "string" },
+        "copyText": { "type": "string" },
+        "reelScript": { "type": "string" },
+        "ctaText": { "type": "string" },
+        "estimatedRoiTag": { "type": "string" },
+        "publishSlot": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "SCHEDULED", "PUBLISHED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["topic", "platform", "campaignType", "targetDistrict", "copyText", "reelScript", "ctaText", "estimatedRoiTag", "publishSlot", "status", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable EGP ledger entry for escrow holds, payouts, commissions, scooter fees, and subscriptions.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "amountEgp": { "type": "integer" },
+        "txType": { "type": "string", "enum": ["ESCROW_HOLD", "ESCROW_RELEASE", "PAYOUT", "COMMISSION", "SUBSCRIPTION", "SCOOTER_FEE", "TOPUP"] },
+        "referenceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "amountEgp", "txType", "referenceId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "User profile, KYC state, subscription, and wallet balance."
+    },
+    "/users/{userId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "Vehicle" },
+      "description": "Vehicles registered by the user."
+    },
+    "/users/{userId}/sosRequests/{requestId}": {
+      "schema": { "$ref": "SosRequest" },
+      "description": "SOS roadside breakdown tickets and tracking state."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "ChatMessage" },
+      "description": "Anti-fraud filtered messages per SOS ticket."
+    },
+    "/users/{userId}/marketingCampaigns/{campaignId}": {
+      "schema": { "$ref": "MarketingCampaign" },
+      "description": "AI-generated marketing campaigns and Reels scripts."
+    },
+    "/users/{userId}/walletTransactions/{txId}": {
+      "schema": { "$ref": "WalletTransaction" },
+      "description": "Immutable EGP escrow and wallet ledger."
+    }
+  }
+}
