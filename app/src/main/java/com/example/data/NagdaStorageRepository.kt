@@ -7,32 +7,43 @@ import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.tasks.await
 
 /**
- * Uploads private user media to the UID-scoped paths defined in storage.rules.
- * Firebase Storage must be enabled and app/google-services.json must target
- * the com.nagda.egypt Android app in the com-nagda-egypt Firebase project.
+ * Uploads private user media to UID-scoped paths defined in storage.rules.
+ * Pass the real MIME type (not a wildcard) so Storage rules can validate it.
  */
 class NagdaStorageRepository(
     private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
-    suspend fun uploadProfileImage(uri: Uri, fileName: String): String =
-        upload("users", "profiles", uri, fileName, "image/*", 5L * MB)
+    suspend fun uploadProfileImage(uri: Uri, fileName: String, contentType: String): String =
+        upload("users", "profiles", uri, fileName, requireImageType(contentType), 5L * MB)
 
-    suspend fun uploadSosImage(ticketId: String, uri: Uri, fileName: String): String =
-        uploadSos(ticketId, "images", uri, fileName, "image/*", 12L * MB)
+    suspend fun uploadSosImage(
+        ticketId: String, uri: Uri, fileName: String, contentType: String
+    ): String = uploadSos(
+        ticketId, "images", uri, fileName, requireImageType(contentType), 12L * MB
+    )
 
-    suspend fun uploadSosVideo(ticketId: String, uri: Uri, fileName: String): String =
-        uploadSos(ticketId, "videos", uri, fileName, "video/*", 50L * MB)
+    suspend fun uploadSosVideo(
+        ticketId: String, uri: Uri, fileName: String, contentType: String
+    ): String = uploadSos(
+        ticketId, "videos", uri, fileName, requireVideoType(contentType), 50L * MB
+    )
 
-    suspend fun uploadTechnicianDocument(uri: Uri, fileName: String, contentType: String): String {
-        require(contentType == "application/pdf" || contentType.startsWith("image/")) {
+    suspend fun uploadTechnicianDocument(
+        uri: Uri, fileName: String, contentType: String
+    ): String {
+        require(contentType == "application/pdf" ||
+            contentType in setOf("image/jpeg", "image/png")) {
             "نوع المستند غير مدعوم."
         }
         return upload("technicians", "documents", uri, fileName, contentType, 10L * MB)
     }
 
-    suspend fun uploadMerchantProductImage(uri: Uri, fileName: String): String =
-        upload("merchants", "products", uri, fileName, "image/*", 8L * MB)
+    suspend fun uploadMerchantProductImage(
+        uri: Uri, fileName: String, contentType: String
+    ): String = upload(
+        "merchants", "products", uri, fileName, requireImageType(contentType), 8L * MB
+    )
 
     private suspend fun uploadSos(
         ticketId: String,
@@ -44,7 +55,10 @@ class NagdaStorageRepository(
     ): String {
         requireSafeSegment(ticketId)
         val uid = requireUid()
-        return uploadAt("users/$uid/sos/$ticketId/$mediaFolder/$fileName", uri, fileName, contentType, maxBytes)
+        return uploadAt(
+            "users/$uid/sos/$ticketId/$mediaFolder/$fileName",
+            uri, fileName, contentType, maxBytes
+        )
     }
 
     private suspend fun upload(
@@ -74,6 +88,20 @@ class NagdaStorageRepository(
         val ref = storage.reference.child(path)
         ref.putFile(uri, metadata).await()
         return ref.downloadUrl.await().toString()
+    }
+
+    private fun requireImageType(contentType: String): String {
+        require(contentType in setOf("image/jpeg", "image/png", "image/webp")) {
+            "صيغة الصورة غير مدعومة."
+        }
+        return contentType
+    }
+
+    private fun requireVideoType(contentType: String): String {
+        require(contentType in setOf("video/mp4", "video/quicktime", "video/webm")) {
+            "صيغة الفيديو غير مدعومة."
+        }
+        return contentType
     }
 
     private fun requireUid(): String =
