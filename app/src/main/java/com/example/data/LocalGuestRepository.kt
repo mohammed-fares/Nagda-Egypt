@@ -47,11 +47,11 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
                 displayName = displayName.ifBlank { "مستخدم ضيف" },
                 district = district,
                 preferredRole = "CUSTOMER",
-                rating = 4.9,
+                rating = 0.0,
                 cancellationCount = 0L,
-                kycStatus = "VERIFIED",
-                subscriptionTier = "GOLD",
-                walletBalanceEgp = 1250L,
+                kycStatus = "PENDING",
+                subscriptionTier = "NONE",
+                walletBalanceEgp = 0L,
                 createdAt = Timestamp.now(),
                 updatedAt = Timestamp.now()
             )
@@ -361,11 +361,11 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
                 phone = j.optString("phone").takeIf { it.isNotBlank() },
                 district = j.optString("district", "مدينة نصر"),
                 preferredRole = j.optString("preferredRole", "CUSTOMER"),
-                rating = j.optDouble("rating", 4.9),
+                rating = j.optDouble("rating", 0.0),
                 cancellationCount = j.optLong("cancellationCount", 0L),
-                kycStatus = j.optString("kycStatus", "VERIFIED"),
-                subscriptionTier = j.optString("subscriptionTier", "GOLD"),
-                walletBalanceEgp = j.optLong("walletBalanceEgp", 1250L)
+                kycStatus = j.optString("kycStatus", "PENDING"),
+                subscriptionTier = j.optString("subscriptionTier", "NONE"),
+                walletBalanceEgp = j.optLong("walletBalanceEgp", 0L)
             )
         } catch (_: Exception) {
             null

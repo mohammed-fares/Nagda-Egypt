@@ -281,7 +281,7 @@ class NagdaViewModel(
         mediaSummary: String? = null,
         obdCodes: String? = null
     ) {
-        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         val diagnosis = (_diagnosisState.value as? UiState.Success)?.data
         viewModelScope.launch {
             repository.createSosRequest(
@@ -349,25 +349,30 @@ class NagdaViewModel(
     }
 
     fun cancelSearchingRequest(request: SosRequest) {
-        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         val refund = request.dispatchFeeEgp + request.scooterFeeEgp
         viewModelScope.launch {
             repository.updateSosStatus(
                 requestId = request.id,
-                newStatus = SosStatus.CANCELLED,
-                escrowHeld = false
+                newStatus = SosStatus.CANCELLED
             ).onSuccess {
-                repository.updateProfileFields(
-                    walletDeltaEgp = refund,
-                    currentWalletBalance = currentBalance
-                )
-                repository.addWalletTransaction(
-                    title = "استرجاع عربون البحث بعد الإلغاء",
-                    amountEgp = refund,
-                    txType = "ESCROW_RELEASE",
-                    referenceId = request.id
-                )
-                _snackbarEvents.tryEmit("تم إلغاء البحث وإرجاع عربون الجدية ($refund ج.م) لمحفظتك.")
+                if (request.escrowHeld) {
+                    repository.updateProfileFields(
+                        walletDeltaEgp = refund,
+                        currentWalletBalance = currentBalance
+                    )
+                    repository.addWalletTransaction(
+                        title = "استرجاع عربون البحث بعد الإلغاء",
+                        amountEgp = refund,
+                        txType = "ESCROW_RELEASE",
+                        referenceId = request.id
+                    )
+                    _snackbarEvents.tryEmit("تم إلغاء البحث. أي عربون محجوز يُراجع ويُسترد عبر الخادم المعتمد.")
+                } else {
+                    _snackbarEvents.tryEmit("تم إلغاء طلب الاستغاثة بنجاح.")
+                }
+            }.onFailure {
+                _snackbarEvents.tryEmit("تعذر إلغاء الطلب: ${it.localizedMessage}")
             }
         }
     }
@@ -428,7 +433,7 @@ class NagdaViewModel(
         val safeAmount = repairAmountEgp.coerceAtLeast(100L)
         val commission = (safeAmount * 15) / 100
         val netTechPayout = (safeAmount + request.dispatchFeeEgp) - commission
-        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         viewModelScope.launch {
             repository.updateSosStatus(
                 requestId = request.id,
@@ -516,12 +521,13 @@ class NagdaViewModel(
     fun updateKycSubmitted() {
         viewModelScope.launch {
             repository.updateProfileFields(kycStatus = "UNDER_REVIEW")
-                .onSuccess { _snackbarEvents.tryEmit("تم رفع مستند التحقق وجاري مراجعته من لوحة التحكم.") }
+                .onSuccess { _snackbarEvents.tryEmit("تم تسجيل طلب مراجعة المستندات.") }
+                .onFailure { _snackbarEvents.tryEmit("يتم تحديث حالة التوثيق (KYC) عبر مراجعة الإدارة على الخادم.") }
         }
     }
 
     fun selectSubscriptionTier(tier: SubscriptionTier) {
-        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         viewModelScope.launch {
             repository.updateProfileFields(
                 subscriptionTier = tier.name,
@@ -536,31 +542,35 @@ class NagdaViewModel(
                         referenceId = tier.name
                     )
                 }
-                _snackbarEvents.tryEmit("تم تفعيل باقة ${tier.labelAr} بنجاح ✅")
+                _snackbarEvents.tryEmit("تم تحديث معاينة باقة ${tier.labelAr} محلياً.")
+            }.onFailure {
+                _snackbarEvents.tryEmit("تفعيل الاشتراكات المدفوعة يتطلب تأكيد بوابة الدفع عبر الخادم.")
             }
         }
     }
 
     fun topUpWallet(amountEgp: Long) {
-        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         viewModelScope.launch {
             repository.updateProfileFields(
                 walletDeltaEgp = amountEgp,
                 currentWalletBalance = currentBalance
             ).onSuccess {
                 repository.addWalletTransaction(
-                    title = "شحن رصيد المحفظة (Paymob / فوري)",
+                    title = "شحن رصيد (معاينة محلية)",
                     amountEgp = amountEgp,
                     txType = "TOPUP",
                     referenceId = "topup_${System.currentTimeMillis() / 1000}"
                 )
-                _snackbarEvents.tryEmit("تم شحن $amountEgp ج.م في المحفظة بنجاح")
+                _snackbarEvents.tryEmit("تم تسجيل معاينة شحن $amountEgp ج.م محلياً فقط (لا توجد عملية دفع فعلية).")
+            }.onFailure {
+                _snackbarEvents.tryEmit("شحن الرصيد الفعلي يتم فقط بعد تأكيد بوابة الدفع على الخادم.")
             }
         }
     }
 
     fun withdrawWallet(amountEgp: Long, methodLabel: String) {
-        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 2850L
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         val safeWithdraw = amountEgp.coerceAtLeast(50L).coerceAtMost(currentBalance.coerceAtLeast(50L))
         if (currentBalance < 50L) {
             _snackbarEvents.tryEmit("الرصيد المتاح أقل من الحد الأدنى للسحب (50 ج.م).")
@@ -572,12 +582,14 @@ class NagdaViewModel(
                 currentWalletBalance = currentBalance
             ).onSuccess {
                 repository.addWalletTransaction(
-                    title = "سحب أرباح إلى $methodLabel",
+                    title = "طلب سحب أرباح إلى $methodLabel (معاينة محلية)",
                     amountEgp = -safeWithdraw,
                     txType = "WITHDRAW",
                     referenceId = "wd_${System.currentTimeMillis() / 1000}"
                 )
-                _snackbarEvents.tryEmit("تم إرسال طلب سحب $safeWithdraw ج.م إلى $methodLabel بنجاح ✅")
+                _snackbarEvents.tryEmit("تم تسجيل طلب سحب محلي بقيمة $safeWithdraw ج.م إلى $methodLabel (قيد ربط بوابة الصرف).")
+            }.onFailure {
+                _snackbarEvents.tryEmit("طلبات السحب تُنفذ عبر الخادم المعتمد بعد ربط بوابة التحويل.")
             }
         }
     }

@@ -9,12 +9,12 @@
         "displayName": { "type": "string", "description": "Full display name." },
         "phone": { "type": "string", "description": "Optional masked/user phone number." },
         "district": { "type": "string", "description": "Primary Greater Cairo district." },
-        "preferredRole": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "ADMIN"] },
-        "rating": { "type": "number", "description": "Average user rating from 0 to 5." },
-        "cancellationCount": { "type": "integer", "description": "Fake/unjustified cancellation counter." },
-        "kycStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED"] },
-        "subscriptionTier": { "type": "string", "enum": ["NONE", "SILVER", "GOLD"] },
-        "walletBalanceEgp": { "type": "integer", "description": "Available EGP wallet balance." },
+        "preferredRole": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "MERCHANT", "ADMIN"], "description": "Server-controlled role synchronized with custom claims." },
+        "rating": { "type": "number", "description": "Server-controlled average user rating from 0 to 5 (starts at 0)." },
+        "cancellationCount": { "type": "integer", "description": "Server-controlled unjustified cancellation counter (starts at 0)." },
+        "kycStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED"], "description": "Server-controlled KYC state (starts at PENDING)." },
+        "subscriptionTier": { "type": "string", "enum": ["NONE", "SILVER", "GOLD"], "description": "Server-controlled subscription tier (starts at NONE)." },
+        "walletBalanceEgp": { "type": "integer", "description": "Server-controlled available EGP wallet balance (starts at 0)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
       },
@@ -115,7 +115,7 @@
       "properties": {
         "title": { "type": "string" },
         "amountEgp": { "type": "integer" },
-        "txType": { "type": "string", "enum": ["ESCROW_HOLD", "ESCROW_RELEASE", "PAYOUT", "COMMISSION", "SUBSCRIPTION", "SCOOTER_FEE", "TOPUP"] },
+        "txType": { "type": "string", "enum": ["ESCROW_HOLD", "ESCROW_RELEASE", "PAYOUT", "WITHDRAW", "COMMISSION", "SUBSCRIPTION", "SCOOTER_FEE", "TOPUP", "REFERRAL_BONUS"], "description": "Written exclusively by trusted Cloud Functions / Admin SDK." },
         "referenceId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },

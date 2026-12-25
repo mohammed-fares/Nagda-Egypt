@@ -34,8 +34,28 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
+            ?: throw IllegalStateException("يجب تسجيل الدخول أولاً.")
     }
+
+    suspend fun fetchVerifiedRoleClaim(): String? {
+        return try {
+            val user = auth.currentUser ?: return null
+            val token = user.getIdToken(false).await()
+            val claims = token.claims
+            if (claims["admin"] == true || claims["role"] == "ADMIN") {
+                "ADMIN"
+            } else {
+                claims["role"] as? String
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun isCurrentUserVerifiedAdmin(): Boolean =
+        fetchVerifiedRoleClaim() == "ADMIN"
 
     private fun <T> Flow<T>.logFirestoreErrors(op: OperationType, path: String, uid: String): Flow<T> =
         catch { error ->
@@ -78,11 +98,11 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
                     "displayName" to safeName,
                     "district" to district.take(80),
                     "preferredRole" to "CUSTOMER",
-                    "rating" to 4.9,
+                    "rating" to 0.0,
                     "cancellationCount" to 0L,
-                    "kycStatus" to "VERIFIED",
-                    "subscriptionTier" to "GOLD",
-                    "walletBalanceEgp" to 1250L,
+                    "kycStatus" to "PENDING",
+                    "subscriptionTier" to "NONE",
+                    "walletBalanceEgp" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -118,14 +138,19 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { updates["displayName"] = it.take(80) }
             phone?.trim()?.let { updates["phone"] = it.take(30) }
             district?.let { updates["district"] = it.take(80) }
-            preferredRole?.let { updates["preferredRole"] = it }
-            kycStatus?.let { updates["kycStatus"] = it }
-            subscriptionTier?.let { updates["subscriptionTier"] = it }
-            walletDeltaEgp?.let { delta ->
-                val newBalance = (currentWalletBalance + delta).coerceIn(0L, 1_000_000L)
-                updates["walletBalanceEgp"] = newBalance
+
+            val requestedServerControlled = preferredRole != null ||
+                kycStatus != null ||
+                subscriptionTier != null ||
+                walletDeltaEgp != null
+            if (requestedServerControlled && updates.size == 1) {
+                return Result.failure(
+                    IllegalStateException("هذا الإجراء يتم عبر الخادم المعتمد فقط ولا يمكن تعديله مباشرة من الجهاز.")
+                )
             }
-            docRef.update(updates).await()
+            if (updates.size > 1) {
+                docRef.update(updates).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -277,12 +302,11 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
                 "aiSafetyTip" to diagnosis?.safetyTip?.take(500),
                 "arrivalOtp" to otp,
                 "status" to SosStatus.SEARCHING.name,
-                "assignedTechEtaMin" to district.defaultSlaMinutes.toLong(),
                 "slaDeadlineMinutes" to district.defaultSlaMinutes.toLong(),
                 "dispatchFeeEgp" to district.baseDispatchFeeEgp.toLong(),
                 "scooterFeeEgp" to district.baseScooterFeeEgp.toLong(),
                 "repairTotalEgp" to 0L,
-                "escrowHeld" to true,
+                "escrowHeld" to false,
                 "warrantyActive" to false,
                 "delayedFlag" to false,
                 "latitude" to latitude,
@@ -294,24 +318,6 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
             docRef.set(payload).await()
-
-            // Log escrow hold transaction
-            addWalletTransaction(
-                title = "حجز عربون جدية (Escrow) - ${district.nameAr}",
-                amountEgp = -(district.baseDispatchFeeEgp + district.baseScooterFeeEgp).toLong(),
-                txType = "ESCROW_HOLD",
-                referenceId = docRef.id
-            )
-            // Also seed welcome masked message
-            sendChatMessage(
-                requestId = docRef.id,
-                senderRole = "SYSTEM",
-                rawText = "تم تأمين الطلب بكود الوصول السري. يُمنع تبادل أرقام الهواتف للحفاظ على الضمان."
-            )
-            updateProfileFields(
-                walletDeltaEgp = -(district.baseDispatchFeeEgp + district.baseScooterFeeEgp).toLong(),
-                currentWalletBalance = currentWalletBalance
-            )
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -337,15 +343,32 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             val docRef = db.collection("users").document(uid).collection("sosRequests").document(requestId)
             docPath = docRef.path
             val updates = mutableMapOf<String, Any>(
-                "status" to newStatus.name,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            repairTotalEgp?.let { updates["repairTotalEgp"] = it.coerceIn(0L, 500_000L) }
-            escrowHeld?.let { updates["escrowHeld"] = it }
-            warrantyActive?.let { updates["warrantyActive"] = it }
-            delayedFlag?.let { updates["delayedFlag"] = it }
-            assignedTechName?.let { updates["assignedTechName"] = it.take(80) }
-            assignedEtaMin?.let { updates["assignedTechEtaMin"] = it.coerceIn(0L, 180L) }
+            val isAdmin = isCurrentUserVerifiedAdmin()
+            if (isAdmin) {
+                updates["status"] = newStatus.name
+                repairTotalEgp?.let { updates["repairTotalEgp"] = it.coerceIn(0L, 500_000L) }
+                escrowHeld?.let { updates["escrowHeld"] = it }
+                warrantyActive?.let { updates["warrantyActive"] = it }
+                delayedFlag?.let { updates["delayedFlag"] = it }
+                assignedTechName?.let { updates["assignedTechName"] = it.take(80) }
+                assignedEtaMin?.let { updates["assignedTechEtaMin"] = it.coerceIn(0L, 180L) }
+            } else {
+                when {
+                    newStatus == SosStatus.CANCELLED && repairTotalEgp == null && assignedTechName == null -> {
+                        updates["status"] = SosStatus.CANCELLED.name
+                    }
+                    delayedFlag == true -> {
+                        updates["delayedFlag"] = true
+                    }
+                    else -> {
+                        return Result.failure(
+                            IllegalStateException("تحديث حالة التشغيل أو العربون أو الضمان يتم عبر الخادم المعتمد فقط.")
+                        )
+                    }
+                }
+            }
             docRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -506,27 +529,9 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         txType: String,
         referenceId: String
     ): Result<Unit> {
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/walletTransactions"
-        return try {
-            val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("walletTransactions").document()
-            docPath = docRef.path
-            docRef.set(
-                mapOf(
-                    "title" to title.trim().take(140),
-                    "amountEgp" to amountEgp.coerceIn(-100_000L, 100_000L),
-                    "txType" to txType,
-                    "referenceId" to referenceId.take(128),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
+        return Result.failure(
+            IllegalStateException("تسجيل المعاملات المالية يتم حصرياً عبر الخادم المعتمد بعد تأكيد بوابة الدفع.")
+        )
     }
 
     // --- Shared Real-Time Collections (Blueprint & Web Dashboard Sync) ---
@@ -636,35 +641,22 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         )
     }
 
-    // 4. تأكيد وصول الفني عبر مسح QR أو إدخال OTP -> يفك العربون بأمان عبر Cloud Function
+    // 4. تأكيد وصول الفني عبر مسح QR أو إدخال OTP -> يتم حصرياً عبر Cloud Function (verifyArrivalAndReleaseDeposit)
     suspend fun verifyArrivalAndReleaseDeposit(
         ticketId: String,
         enteredOtp: String
     ): Result<Boolean> {
-        var docPath = "sos_tickets/$ticketId"
         return try {
             requireUserId()
-            val docRef = db.collection("sos_tickets").document(ticketId)
-            docPath = docRef.path
-            val snap = docRef.get().await()
-            val finance = snap.get("finance") as? Map<*, *>
-            val correctOtp = finance?.get("arrivalOtp") as? String
-
-            if (correctOtp != null && correctOtp == enteredOtp.trim()) {
-                docRef.update(
-                    mapOf(
-                        "status" to "ARRIVED",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                Result.success(true)
-            } else {
-                Result.success(false)
+            if (ticketId.isBlank() || enteredOtp.trim().length != 4) {
+                return Result.success(false)
             }
+            Result.failure(
+                IllegalStateException("تحرير العربون وتأكيد الوصول يتم حصرياً عبر دالة الخادم verifyArrivalAndReleaseDeposit.")
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

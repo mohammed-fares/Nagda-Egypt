@@ -95,6 +95,7 @@ import com.example.ui.theme.RouteEmeraldSoft
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.tasks.await
 
 private data class NagdaTab(
     val id: String,
@@ -173,6 +174,21 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
             else AppEdition.fromKey(prefs.getString("selected_app_edition", AppEdition.CUSTOMER.roleKey))
         )
     }
+    var verifiedIsAdmin by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentUser?.uid) {
+        val u = currentUser
+        if (u == null) {
+            verifiedIsAdmin = false
+        } else {
+            verifiedIsAdmin = try {
+                val token = u.getIdToken(false).await()
+                token.claims["admin"] == true || token.claims["role"] == "ADMIN"
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
     var isDarkMono by remember {
         mutableStateOf(prefs.getBoolean("mono_dark_enabled", false))
     }
@@ -228,7 +244,8 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                         NagdaMainShell(
                             sessionKey = uid,
                             isGuestMode = false,
-                            edition = selectedEdition,
+                            verifiedIsAdmin = verifiedIsAdmin,
+                            edition = if (selectedEdition == AppEdition.ADMIN && !verifiedIsAdmin) AppEdition.CUSTOMER else selectedEdition,
                             isDarkMono = isDarkMono,
                             isEnglish = isEnglish,
                             currencyCode = currencyCode,
@@ -247,6 +264,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                         NagdaMainShell(
                             sessionKey = "guest_local",
                             isGuestMode = true,
+                            verifiedIsAdmin = false,
                             edition = selectedEdition,
                             isDarkMono = isDarkMono,
                             isEnglish = isEnglish,
@@ -359,6 +377,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
 private fun NagdaMainShell(
     sessionKey: String,
     isGuestMode: Boolean,
+    verifiedIsAdmin: Boolean,
     edition: AppEdition,
     isDarkMono: Boolean,
     isEnglish: Boolean,
@@ -424,10 +443,8 @@ private fun NagdaMainShell(
     val campaigns = (campaignsState as? UiState.Success)?.data.orEmpty()
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
 
-    LaunchedEffect(edition) {
-        val allowedFirestoreRole = if (edition == AppEdition.MERCHANT) "TECHNICIAN" else edition.roleKey
-        viewModel.updatePreferredRole(allowedFirestoreRole)
-    }
+    // Role elevation is strictly server-controlled via Firebase custom claims (assignUserRole).
+    // Do not attempt to mutate Firestore preferredRole from the client on edition switch.
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = maxWidth >= 840.dp
@@ -649,9 +666,16 @@ private fun NagdaMainShell(
                                 },
                                 onNotify = viewModel::notifyMessage,
                                 onOpenControlPanel = {
-                                    onSwitchEdition(AppEdition.ADMIN)
-                                    currentTab = 0
-                                    viewModel.notifyMessage("تم فتح رابط لوحة التحكم المركزية.")
+                                    if (!isGuestMode && !verifiedIsAdmin) {
+                                        viewModel.notifyMessage("صلاحيات لوحة التحكم السحابية مخصصة للمسؤولين المعتمدين فقط عبر الخادم.")
+                                    } else {
+                                        onSwitchEdition(AppEdition.ADMIN)
+                                        currentTab = 0
+                                        viewModel.notifyMessage(
+                                            if (isGuestMode) "تم فتح وضع المعاينة المحلية للوحة التحكم."
+                                            else "تم فتح لوحة التحكم المركزية."
+                                        )
+                                    }
                                 },
                                 onQuickWalletAction = { isWithdraw, methodLabel ->
                                     if (isWithdraw) {

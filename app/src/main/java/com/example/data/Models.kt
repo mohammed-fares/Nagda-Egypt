@@ -157,11 +157,11 @@ data class UserProfile(
     val phone: String? = null,
     val district: String = "مدينة نصر",
     val preferredRole: String = "CUSTOMER",
-    val rating: Double = 4.9,
+    val rating: Double = 0.0,
     val cancellationCount: Long = 0L,
-    val kycStatus: String = "VERIFIED",
-    val subscriptionTier: String = "GOLD",
-    val walletBalanceEgp: Long = 1250L,
+    val kycStatus: String = "PENDING",
+    val subscriptionTier: String = "NONE",
+    val walletBalanceEgp: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
