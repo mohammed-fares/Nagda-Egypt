@@ -13,7 +13,7 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.aistudio.nagdaegypt.kqrzm"
+    applicationId = "com.nagda.egypt"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
