@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.core.AntiFraudUtils
+import com.example.core.BilingualInput
 import com.example.core.CAIRO_DISTRICTS
 import com.example.core.LocationHelper
 import com.example.data.ChatMessage
@@ -439,7 +440,7 @@ fun ProtectedChatPanel(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
                             if (draft.isNotBlank()) {

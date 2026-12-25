@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.BilingualInput
 import com.example.core.InvoiceLineItem
 import com.example.core.InvoicePrintHelper
 import com.example.core.VatInvoice
@@ -185,6 +186,7 @@ fun MerchantPosTabContent(
                     placeholder = { Text(if (isEnglish) "Search part, OEM or car..." else "ابحث باسم القطعة، الكود OEM، أو الموديل...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.textOptions(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("merchant_pos_search")
                 )
@@ -644,6 +646,7 @@ fun MerchantAiVaultTabContent(
                         onValueChange = { pasteText = it },
                         placeholder = { Text("أو الصق قائمة قطع الغيار والأسعار هنا...") },
                         minLines = 2,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("ai_catalog_paste_input")
                     )
                     if (pasteText.isNotBlank()) {
@@ -702,6 +705,7 @@ fun MerchantAiVaultTabContent(
                             value = questionText,
                             onValueChange = { questionText = it },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.weight(1f).testTag("ai_reply_question_input")
                         )
                         Button(
@@ -926,30 +930,34 @@ fun MerchantWalletTabContent(
                     OutlinedTextField(
                         value = storeNameInput,
                         onValueChange = { storeNameInput = it },
-                        label = { Text("اسم المحل / المتجر") },
+                        label = { Text("اسم المحل / المتجر (عربي / English)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("merchant_wallet_store_name")
                     )
                     OutlinedTextField(
                         value = ownerNameInput,
                         onValueChange = { ownerNameInput = it },
-                        label = { Text("اسم التاجر / المسؤول") },
+                        label = { Text("اسم التاجر / المسؤول (عربي / English)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("merchant_wallet_owner_name")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = commercialRegInput,
-                            onValueChange = { commercialRegInput = it },
+                            onValueChange = { commercialRegInput = BilingualInput.normalizeDigits(it) },
                             label = { Text("السجل التجاري (اختياري)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = taxNumberInput,
-                            onValueChange = { taxNumberInput = it },
+                            onValueChange = { taxNumberInput = BilingualInput.normalizeDigits(it) },
                             label = { Text("الرقم الضريبي (اختياري)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -1107,9 +1115,10 @@ fun MerchantWalletTabContent(
                     Text("سيتم التحويل إلى: $selectedPayout")
                     OutlinedTextField(
                         value = amountText,
-                        onValueChange = { amountText = it.filter(Char::isDigit).take(6) },
+                        onValueChange = { amountText = BilingualInput.filterDigits(it, 6) },
                         label = { Text("المبلغ (ج.م)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.numberOptions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1153,12 +1162,12 @@ private fun AddCatalogItemDialog(
         title = { Text("إضافة صنف جديد للمخزن", fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم القطعة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = car, onValueChange = { car = it }, label = { Text("السيارات المتوافقة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = oem, onValueChange = { oem = it }, label = { Text("كود OEM (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم القطعة (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = car, onValueChange = { car = it }, label = { Text("السيارات المتوافقة (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = oem, onValueChange = { oem = BilingualInput.normalizeDigits(it) }, label = { Text("كود OEM (اختياري)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(preferEnglish = true), modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = price, onValueChange = { price = it.filter(Char::isDigit) }, label = { Text("السعر") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = qty, onValueChange = { qty = it.filter(Char::isDigit) }, label = { Text("الكمية") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = price, onValueChange = { price = BilingualInput.filterDigits(it) }, label = { Text("السعر") }, singleLine = true, keyboardOptions = BilingualInput.numberOptions(), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = qty, onValueChange = { qty = BilingualInput.filterDigits(it) }, label = { Text("الكمية") }, singleLine = true, keyboardOptions = BilingualInput.numberOptions(), modifier = Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("كهرباء وبطاريات", "ميكانيكا وعفشة", "فلاتر وزيوت", "فرامل").forEach { c ->

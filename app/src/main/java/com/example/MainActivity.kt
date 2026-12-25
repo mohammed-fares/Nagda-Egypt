@@ -281,6 +281,38 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                 else -> {
                     OnboardingFlow(
                         initialEdition = selectedEdition,
+                        onSocialAuthSuccess = { identity ->
+                            persistEdition(identity.edition)
+                            verifiedContact = identity.contactLabel
+                            verifiedDisplayName = identity.displayName
+                            val extStore = ExtendedProfileStore(context)
+                            val existing = extStore.load(
+                                edition = identity.edition,
+                                fallbackName = identity.displayName,
+                                fallbackContact = identity.contactLabel,
+                                fallbackDistrict = "مدينة نصر"
+                            )
+                            val isEmail = identity.contactLabel.contains("@")
+                            extStore.save(
+                                edition = identity.edition,
+                                profile = existing.copy(
+                                    fullName = identity.displayName.ifBlank { existing.fullName },
+                                    email = if (isEmail) identity.contactLabel else existing.email,
+                                    storeName = identity.storeName.ifBlank { existing.storeName },
+                                    commercialReg = identity.commercialReg.ifBlank { existing.commercialReg },
+                                    taxNumber = identity.taxNumber.ifBlank { existing.taxNumber },
+                                    commercialRegFileName = identity.commercialRegFileName.ifBlank { existing.commercialRegFileName },
+                                    commercialRegUri = identity.commercialRegUri.ifBlank { existing.commercialRegUri },
+                                    vatEnabled = identity.vatEnabled
+                                )
+                            )
+                            prefs.edit()
+                                .putBoolean("onboarding_completed", true)
+                                .putBoolean("guest_mode_enabled", false)
+                                .putString("verified_contact", identity.contactLabel)
+                                .putString("verified_display_name", identity.displayName)
+                                .apply()
+                        },
                         onCompleted = { identity ->
                             persistEdition(identity.edition)
                             verifiedContact = identity.contactLabel

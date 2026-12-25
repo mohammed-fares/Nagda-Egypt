@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,9 +70,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.auth.SocialAuthProvider
+import com.example.auth.onSocialProviderSignInClicked
+import com.example.core.BilingualInput
 import com.example.core.CAIRO_DISTRICTS
 import com.example.core.ParsedVehicleSticker
 import com.example.core.QrCodeUtils
@@ -305,6 +311,8 @@ fun ProfileScreen(
                         }
                     }
                     if (isGuestMode) {
+                        val scope = rememberCoroutineScope()
+                        val credentialManager = remember(context) { CredentialManager.create(context) }
                         Button(
                             onClick = onLinkGoogle,
                             colors = ButtonDefaults.buttonColors(
@@ -317,7 +325,38 @@ fun ProfileScreen(
                                 .height(48.dp)
                                 .testTag("link_google_button")
                         ) {
-                            Text("ربط بحساب Google للمزامنة السحابية", fontWeight = FontWeight.ExtraBold)
+                            Text("ربط بحساب Google / Gmail للمزامنة السحابية", fontWeight = FontWeight.ExtraBold)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                SocialAuthProvider.APPLE to "Apple",
+                                SocialAuthProvider.FACEBOOK to "فيسبوك",
+                                SocialAuthProvider.MICROSOFT to "Microsoft"
+                            ).forEach { (provider, label) ->
+                                OutlinedButton(
+                                    onClick = {
+                                        onSocialProviderSignInClicked(
+                                            provider = provider,
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onAuthSuccess = { onNotify("تم ربط حسابك عبر $label بنجاح ✓") },
+                                            onAuthError = onNotify
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, PremiumGold.copy(alpha = 0.6f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("profile_link_${provider.name.lowercase()}")
+                                ) {
+                                    Text(label, color = MonoWhite, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -333,23 +372,26 @@ fun ProfileScreen(
                 OutlinedTextField(
                     value = draft.fullName,
                     onValueChange = { draft = draft.copy(fullName = it) },
-                    label = { Text("الاسم الكامل") },
+                    label = { Text("الاسم الكامل (عربي / English)") },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth().testTag("profile_name_input")
                 )
                 OutlinedTextField(
                     value = draft.phone,
-                    onValueChange = { draft = draft.copy(phone = it.take(20)) },
+                    onValueChange = { draft = draft.copy(phone = BilingualInput.sanitizePhoneText(it, 20)) },
                     label = { Text("رقم الهاتف (+20)") },
                     placeholder = { Text("010xxxxxxxx") },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.phoneOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth().testTag("profile_phone_input")
                 )
                 OutlinedTextField(
                     value = draft.whatsapp,
-                    onValueChange = { draft = draft.copy(whatsapp = it.take(20)) },
+                    onValueChange = { draft = draft.copy(whatsapp = BilingualInput.sanitizePhoneText(it, 20)) },
                     label = { Text("رقم واتساب للتواصل") },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.phoneOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth().testTag("profile_whatsapp_input")
                 )
                 OutlinedTextField(
@@ -357,13 +399,15 @@ fun ProfileScreen(
                     onValueChange = { draft = draft.copy(email = it) },
                     label = { Text("البريد الإلكتروني") },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.emailOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth().testTag("profile_email_input")
                 )
                 OutlinedTextField(
                     value = draft.address,
                     onValueChange = { draft = draft.copy(address = it) },
-                    label = { Text("العنوان التفصيلي") },
+                    label = { Text("العنوان التفصيلي (عربي / English)") },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
@@ -431,9 +475,10 @@ fun ProfileScreen(
                         if (draft.paymentMethod != "كاش") {
                             OutlinedTextField(
                                 value = draft.paymentAccountRef,
-                                onValueChange = { draft = draft.copy(paymentAccountRef = it) },
+                                onValueChange = { draft = draft.copy(paymentAccountRef = BilingualInput.normalizeDigits(it)) },
                                 label = { Text("رقم المحفظة / حساب إنستاباي / آخر 4 أرقام للبطاقة") },
                                 singleLine = true,
+                                keyboardOptions = BilingualInput.textOptions(preferEnglish = true),
                                 modifier = Modifier.fillMaxWidth().testTag("profile_payment_ref_input")
                             )
                         }
@@ -448,13 +493,15 @@ fun ProfileScreen(
                             onValueChange = { draft = draft.copy(emergencyContactName = it) },
                             label = { Text("الاسم") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.emergencyContactPhone,
-                            onValueChange = { draft = draft.copy(emergencyContactPhone = it.take(20)) },
+                            onValueChange = { draft = draft.copy(emergencyContactPhone = BilingualInput.sanitizePhoneText(it, 20)) },
                             label = { Text("رقم الهاتف للطوارئ") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.phoneOptions(imeAction = ImeAction.Done),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -483,15 +530,17 @@ fun ProfileScreen(
                         OutlinedTextField(
                             value = draft.techSpecialty,
                             onValueChange = { draft = draft.copy(techSpecialty = it) },
-                            label = { Text("التخصص الرئيسي (ميكانيكا / كهرباء / بطاريات...)") },
+                            label = { Text("التخصص الرئيسي (عربي / English)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.techExperienceYears,
-                            onValueChange = { draft = draft.copy(techExperienceYears = it) },
+                            onValueChange = { draft = draft.copy(techExperienceYears = BilingualInput.normalizeDigits(it)) },
                             label = { Text("سنوات الخبرة (مثال: 7 سنوات خبرة)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth().testTag("profile_tech_experience_input")
                         )
                         Text(
@@ -530,8 +579,9 @@ fun ProfileScreen(
                             OutlinedTextField(
                                 value = customSkillInput,
                                 onValueChange = { customSkillInput = it },
-                                label = { Text("إضافة مهارة أو خدمة أخرى") },
+                                label = { Text("إضافة مهارة أو خدمة أخرى (عربي / English)") },
                                 singleLine = true,
+                                keyboardOptions = BilingualInput.textOptions(),
                                 modifier = Modifier.weight(1f).testTag("custom_skill_input")
                             )
                             Button(
@@ -550,21 +600,24 @@ fun ProfileScreen(
                         OutlinedTextField(
                             value = draft.techServicesSummary,
                             onValueChange = { draft = draft.copy(techServicesSummary = it) },
-                            label = { Text("الخدمات التي تقدمها (تظهر كمميزات للعميل)") },
+                            label = { Text("الخدمات التي تقدمها (عربي / English)") },
                             minLines = 2,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth().testTag("profile_tech_services_input")
                         )
                         OutlinedTextField(
                             value = draft.workshopName,
                             onValueChange = { draft = draft.copy(workshopName = it) },
-                            label = { Text("اسم الورشة أو المركز") },
+                            label = { Text("اسم الورشة أو المركز (عربي / English)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.coverageDistricts,
                             onValueChange = { draft = draft.copy(coverageDistricts = it) },
-                            label = { Text("مناطق التغطية") },
+                            label = { Text("مناطق التغطية (عربي / English)") },
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
@@ -607,13 +660,15 @@ fun ProfileScreen(
                             onValueChange = { draft = draft.copy(payoutAccountHolder = it) },
                             label = { Text("اسم صاحب الحساب / المحفظة") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.payoutAccountNumber,
-                            onValueChange = { draft = draft.copy(payoutAccountNumber = it) },
+                            onValueChange = { draft = draft.copy(payoutAccountNumber = BilingualInput.normalizeDigits(it)) },
                             label = { Text("رقم الحساب / فودافون كاش / عنوان إنستاباي") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(preferEnglish = true),
                             modifier = Modifier.fillMaxWidth().testTag("profile_payout_account_input")
                         )
                     }
@@ -628,28 +683,32 @@ fun ProfileScreen(
                         OutlinedTextField(
                             value = draft.storeName,
                             onValueChange = { draft = draft.copy(storeName = it) },
-                            label = { Text("اسم المتجر / محل قطع الغيار") },
+                            label = { Text("اسم المتجر / محل قطع الغيار (عربي / English)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.commercialReg,
-                            onValueChange = { draft = draft.copy(commercialReg = it) },
+                            onValueChange = { draft = draft.copy(commercialReg = BilingualInput.normalizeDigits(it)) },
                             label = { Text("السجل التجاري / البطاقة الضريبية") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.workingHours,
                             onValueChange = { draft = draft.copy(workingHours = it) },
-                            label = { Text("مواعيد العمل") },
+                            label = { Text("مواعيد العمل (عربي / English)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.merchantCategories,
                             onValueChange = { draft = draft.copy(merchantCategories = it) },
-                            label = { Text("الأقسام والماركات المتوفرة") },
+                            label = { Text("الأقسام والماركات المتوفرة (عربي / English)") },
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -657,6 +716,7 @@ fun ProfileScreen(
                             onValueChange = { draft = draft.copy(acceptedPaymentMethods = it) },
                             label = { Text("طرق الدفع المقبولة من العملاء") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
@@ -719,13 +779,15 @@ fun ProfileScreen(
                             onValueChange = { draft = draft.copy(payoutAccountHolder = it) },
                             label = { Text("اسم صاحب الحساب / الشركة") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = draft.payoutAccountNumber,
-                            onValueChange = { draft = draft.copy(payoutAccountNumber = it) },
+                            onValueChange = { draft = draft.copy(payoutAccountNumber = BilingualInput.normalizeDigits(it)) },
                             label = { Text("رقم الحساب البنكي / المحفظة / إنستاباي") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(preferEnglish = true),
                             modifier = Modifier.fillMaxWidth().testTag("profile_payout_account_input")
                         )
                     }
@@ -740,8 +802,9 @@ fun ProfileScreen(
                         OutlinedTextField(
                             value = draft.adminTitle,
                             onValueChange = { draft = draft.copy(adminTitle = it) },
-                            label = { Text("المسمى الوظيفي / القسم") },
+                            label = { Text("المسمى الوظيفي / القسم (عربي / English)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
@@ -1202,13 +1265,13 @@ private fun VehicleEditorDialog(
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("الماركة") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("vehicle_brand_input"))
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("الموديل") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("vehicle_model_input"))
+                OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("الماركة (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth().testTag("vehicle_brand_input"))
+                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("الموديل (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next), modifier = Modifier.fillMaxWidth().testTag("vehicle_model_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = year, onValueChange = { year = it.filter(Char::isDigit).take(4) }, label = { Text("السنة") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = color, onValueChange = { color = it }, label = { Text("اللون") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = year, onValueChange = { year = BilingualInput.filterDigits(it, 4) }, label = { Text("السنة") }, singleLine = true, keyboardOptions = BilingualInput.numberOptions(imeAction = ImeAction.Next), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = color, onValueChange = { color = it }, label = { Text("اللون") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next), modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(value = plate, onValueChange = { plate = it }, label = { Text("رقم اللوحة") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("vehicle_plate_input"))
+                OutlinedTextField(value = plate, onValueChange = { plate = it }, label = { Text("رقم اللوحة (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Done), modifier = Modifier.fillMaxWidth().testTag("vehicle_plate_input"))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

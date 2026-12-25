@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.BilingualInput
 import com.example.core.ObdBluetoothHelper
 import com.example.core.ObdPairedDevice
 import com.example.core.ObdScanResult
@@ -466,9 +467,10 @@ fun ObdScannerBottomSheet(
                 Text("أو أدخل/اختر كود الفحص (DTC) مباشرة:", style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(
                     value = manualCodeInput,
-                    onValueChange = { manualCodeInput = it },
+                    onValueChange = { manualCodeInput = BilingualInput.normalizeDigits(it) },
                     label = { Text("كود العطل (مثال: P0300, P0171)") },
                     singleLine = true,
+                    keyboardOptions = BilingualInput.textOptions(preferEnglish = true),
                     modifier = Modifier.fillMaxWidth().testTag("obd_manual_code_input")
                 )
             }

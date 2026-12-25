@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.core.AntiFraudUtils
+import com.example.core.BilingualInput
 import com.example.core.ParsedVehicleSticker
 import com.example.core.StickerAlertNotifier
 import com.example.data.StickerAlertThread
@@ -403,6 +404,7 @@ fun PublicCarContactScreen(
                             placeholder = { Text("مثال: أنا واقف خلف السيارة أمام المدخل...") },
                             minLines = 2,
                             maxLines = 3,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("sticker_custom_message_input")
@@ -590,6 +592,7 @@ private fun AnonymousStickerChatView(
                         onValueChange = { input = it },
                         placeholder = { Text("اكتب ردك للمالك (بدون أرقام هواتف)...") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.weight(1f).testTag("anonymous_chat_input")
                     )
                     IconButton(

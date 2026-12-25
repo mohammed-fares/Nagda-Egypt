@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.BilingualInput
 import com.example.data.AiCatalogStore
 import com.example.data.AppEdition
 import com.example.data.ExtendedProfileStore
@@ -375,9 +376,10 @@ fun SparePartsLookupScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("القطعة المطلوبة أو موديل السيارة") },
+                        label = { Text("القطعة المطلوبة أو موديل السيارة (عربي / English)") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -597,8 +599,9 @@ fun SparePartsLookupScreen(
                                 OutlinedTextField(
                                     value = externalNote,
                                     onValueChange = { externalNote = it },
-                                    label = { Text("توصيات الفني وملخص التشخيص للمشاركة") },
+                                    label = { Text("توصيات الفني وملخص التشخيص (عربي / English)") },
                                     minLines = 3,
+                                    keyboardOptions = BilingualInput.textOptions(),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )

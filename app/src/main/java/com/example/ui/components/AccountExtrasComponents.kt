@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.BilingualInput
 import com.example.core.ContactsInviteHelper
 import com.example.core.DeviceContactItem
 import com.example.data.AppConfigStore
@@ -327,6 +328,7 @@ fun ReferralRewardsCard(
                         onValueChange = { contactSearch = it },
                         label = { Text("ابحث بالاسم أو الرقم") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (filtered.isEmpty()) {
@@ -543,15 +545,17 @@ fun UniversalPaymentMethodsCard(
                     OutlinedTextField(
                         value = customMethod,
                         onValueChange = { customMethod = it },
-                        label = { Text("اسم الوسيلة (مثل: محفظة اتصالات كاش)") },
+                        label = { Text("اسم الوسيلة (عربي / English)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = customRef,
-                        onValueChange = { customRef = it },
+                        onValueChange = { customRef = BilingualInput.normalizeDigits(it) },
                         label = { Text("رقم المحفظة / IBAN / آخر 4 أرقام") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.textOptions(preferEnglish = true),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -686,8 +690,9 @@ fun AccountSupportLegalCard(
                     OutlinedTextField(
                         value = message,
                         onValueChange = { message = it },
-                        label = { Text("اشرح المشكلة بإيجاز") },
+                        label = { Text("اشرح المشكلة بإيجاز (عربي / English)") },
                         minLines = 3,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(

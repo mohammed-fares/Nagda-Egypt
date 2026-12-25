@@ -15,7 +15,9 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +25,19 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+enum class SocialAuthProvider(
+    val providerId: String,
+    val labelAr: String,
+    val labelEn: String,
+    val testTag: String
+) {
+    GOOGLE("google.com", "Google / Gmail", "Google / Gmail", "social_signin_google"),
+    APPLE("apple.com", "Apple", "Apple", "social_signin_apple"),
+    FACEBOOK("facebook.com", "Facebook", "Facebook", "social_signin_facebook"),
+    MICROSOFT("microsoft.com", "Microsoft", "Microsoft", "social_signin_microsoft"),
+    TWITTER("twitter.com", "X (Twitter)", "X (Twitter)", "social_signin_twitter")
+}
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -121,6 +136,76 @@ fun onGoogleSignInClicked(
             onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google.")
         }
     }
+}
+
+/**
+ * Triggers real Firebase Authentication sign-in for Google (via Jetpack CredentialManager)
+ * and Apple / Facebook / Microsoft / X (via Firebase OAuthProvider web flow).
+ */
+fun onSocialProviderSignInClicked(
+    provider: SocialAuthProvider,
+    context: Context,
+    credentialManager: CredentialManager,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope,
+    onAuthCancelled: () -> Unit = {}
+) {
+    if (provider == SocialAuthProvider.GOOGLE) {
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = onAuthSuccess,
+            onAuthError = onAuthError,
+            scope = scope,
+            onAuthCancelled = onAuthCancelled
+        )
+        return
+    }
+
+    val activity = context.findActivity() ?: run {
+        onAuthError("تعذر فتح نافذة تسجيل الدخول بـ ${provider.labelAr}.")
+        return
+    }
+
+    val auth = Firebase.auth
+    val oauthBuilder = OAuthProvider.newBuilder(provider.providerId).apply {
+        when (provider) {
+            SocialAuthProvider.APPLE -> {
+                scopes = listOf("email", "name")
+                addCustomParameter("locale", "ar")
+            }
+            SocialAuthProvider.FACEBOOK -> {
+                scopes = listOf("email", "public_profile")
+            }
+            SocialAuthProvider.MICROSOFT -> {
+                scopes = listOf("email", "profile")
+            }
+            else -> Unit
+        }
+    }
+
+    val pendingTask = auth.pendingAuthResult
+    val authTask = pendingTask ?: auth.startActivityForSignInWithProvider(activity, oauthBuilder.build())
+    authTask
+        .addOnSuccessListener { onAuthSuccess() }
+        .addOnFailureListener { e ->
+            val msg = when {
+                e is FirebaseAuthException && (
+                    e.errorCode.equals("ERROR_OPERATION_NOT_ALLOWED", true) ||
+                        e.message?.contains("disabled", ignoreCase = true) == true
+                    ) ->
+                    "تسجيل الدخول عبر ${provider.labelAr} جاهز برمجياً ويحتاج تفعيله من لوحة Firebase Authentication."
+                e.message?.contains("cancel", ignoreCase = true) == true -> {
+                    onAuthCancelled()
+                    return@addOnFailureListener
+                }
+                else ->
+                    "تعذر تسجيل الدخول عبر ${provider.labelAr} حالياً. يمكنك المتابعة بـ Google/Gmail أو رقم الموبايل."
+            }
+            Log.w("Auth", "Social sign-in failed for ${provider.providerId}: ${e.message}", e)
+            onAuthError(msg)
+        }
 }
 
 fun signOutUser(

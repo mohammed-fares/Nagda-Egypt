@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.core.BilingualInput
 import com.example.data.AiDiagnosisResult
 import com.example.data.UiState
 import com.example.ui.theme.EmergencyRed
@@ -444,6 +445,7 @@ fun SmartDiagnosisScreen(
                             placeholder = { Text("أضف ملاحظة أو وصف سريع للعطل...") },
                             minLines = 1,
                             maxLines = 3,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth().testTag("diag_description_input")
                         )
                         OutlinedTextField(
@@ -451,6 +453,7 @@ fun SmartDiagnosisScreen(
                             onValueChange = onLandmarkChange,
                             placeholder = { Text("أقرب علامة مميزة أو محور مروري...") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             modifier = Modifier.fillMaxWidth().testTag("diag_landmark_input")
                         )
                         Row(

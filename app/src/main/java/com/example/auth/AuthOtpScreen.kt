@@ -36,10 +36,12 @@ import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,11 +71,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
+import com.example.core.BilingualInput
 import com.example.data.AppEdition
 import com.example.ui.components.EgyptFlagBadge
 import com.example.ui.theme.MonoBlack
@@ -90,6 +96,8 @@ import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldDark
 import com.example.ui.theme.RouteEmeraldSoft
 import com.example.ui.theme.WhatsAppGreen
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -107,16 +115,20 @@ private enum class OtpDeliveryChannel(
 }
 
 /**
- * Screen 2 — AuthOtpScreen (التسجيل واختيار وسيلة رمز التحقق)
- * Includes both the contact/channel selection screen and the 6-digit OTP verification step.
+ * Screen 2 — AuthOtpScreen (التسجيل واختيار وسيلة رمز التحقق أو حسابات التواصل الاجتماعي)
+ * Includes role-specific identity fields (bilingual AR/EN), social sign-in (Google/Gmail,
+ * Apple, Facebook, Microsoft, X), and 6-digit OTP verification.
  */
 @Composable
 fun AuthOtpScreen(
     selectedEdition: AppEdition,
     onBack: () -> Unit,
+    onSocialAuthSuccess: (identity: OnboardingIdentity) -> Unit = {},
     onOtpVerified: (identity: OnboardingIdentity) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     var activeTab by remember { mutableStateOf(AuthMethodTab.MOBILE) }
     var fullName by remember { mutableStateOf("") }
     var storeName by remember { mutableStateOf("") }
@@ -128,6 +140,7 @@ fun AuthOtpScreen(
     var phoneDigits by remember { mutableStateOf("") }
     var emailText by remember { mutableStateOf("") }
     var selectedChannel by remember { mutableStateOf(OtpDeliveryChannel.WHATSAPP) }
+    var busyProvider by remember { mutableStateOf<SocialAuthProvider?>(null) }
 
     val commercialDocPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -150,6 +163,41 @@ fun AuthOtpScreen(
     var expectedOtp by remember { mutableStateOf("") }
     var resendSeconds by remember { mutableIntStateOf(45) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun triggerSocialSignIn(provider: SocialAuthProvider) {
+        errorMessage = null
+        busyProvider = provider
+        onSocialProviderSignInClicked(
+            provider = provider,
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = {
+                busyProvider = null
+                val user = Firebase.auth.currentUser
+                onSocialAuthSuccess(
+                    OnboardingIdentity(
+                        edition = selectedEdition,
+                        contactLabel = user?.email.orEmpty().ifBlank { emailText.trim() },
+                        displayName = fullName.trim().ifBlank { user?.displayName.orEmpty() },
+                        storeName = storeName.trim(),
+                        commercialReg = commercialReg.trim(),
+                        taxNumber = taxNumber.trim(),
+                        commercialRegFileName = commercialFileName.trim(),
+                        commercialRegUri = commercialFileUri.trim(),
+                        vatEnabled = vatEnabled
+                    )
+                )
+            },
+            onAuthCancelled = {
+                busyProvider = null
+            },
+            onAuthError = { msg ->
+                busyProvider = null
+                errorMessage = msg
+            }
+        )
+    }
 
     LaunchedEffect(isOtpStep, resendSeconds) {
         if (isOtpStep && resendSeconds > 0) {
@@ -298,6 +346,7 @@ fun AuthOtpScreen(
                                     Icon(Icons.Rounded.Person, contentDescription = null, tint = MonoMidGray)
                                 },
                                 singleLine = true,
+                                keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MonoWhite,
@@ -338,6 +387,7 @@ fun AuthOtpScreen(
                                         Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MonoMidGray)
                                     },
                                     singleLine = true,
+                                    keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedContainerColor = MonoWhite,
@@ -371,17 +421,19 @@ fun AuthOtpScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             OutlinedTextField(
                                                 value = commercialReg,
-                                                onValueChange = { commercialReg = it.take(30) },
+                                                onValueChange = { commercialReg = BilingualInput.normalizeDigits(it).take(30) },
                                                 label = { Text("السجل التجاري") },
                                                 singleLine = true,
+                                                keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                                                 shape = RoundedCornerShape(10.dp),
                                                 modifier = Modifier.weight(1f)
                                             )
                                             OutlinedTextField(
                                                 value = taxNumber,
-                                                onValueChange = { taxNumber = it.take(30) },
+                                                onValueChange = { taxNumber = BilingualInput.normalizeDigits(it).take(30) },
                                                 label = { Text("الرقم الضريبي") },
                                                 singleLine = true,
+                                                keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                                                 shape = RoundedCornerShape(10.dp),
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -443,8 +495,7 @@ fun AuthOtpScreen(
                             OutlinedTextField(
                                 value = phoneDigits,
                                 onValueChange = { raw ->
-                                    val digits = raw.filter(Char::isDigit).take(11)
-                                    phoneDigits = digits
+                                    phoneDigits = BilingualInput.filterDigits(raw, maxLength = 11)
                                     errorMessage = null
                                 },
                                 label = { Text("رقم الهاتف المحمول") },
@@ -468,7 +519,7 @@ fun AuthOtpScreen(
                                     }
                                 },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                keyboardOptions = BilingualInput.phoneOptions(imeAction = ImeAction.Done),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MonoWhite,
@@ -488,13 +539,13 @@ fun AuthOtpScreen(
                                     emailText = it
                                     errorMessage = null
                                 },
-                                label = { Text("البريد الإلكتروني") },
+                                label = { Text("البريد الإلكتروني (عربي / English)") },
                                 placeholder = { Text("name@example.com", color = MonoNeutralGray) },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Email, contentDescription = null, tint = MonoMidGray)
                                 },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                keyboardOptions = BilingualInput.emailOptions(imeAction = ImeAction.Done),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MonoWhite,
@@ -524,6 +575,137 @@ fun AuthOtpScreen(
                                     selected = selectedChannel == channel,
                                     onClick = { selectedChannel = channel }
                                 )
+                            }
+                        }
+
+                        // Social Sign-In Section (Google/Gmail, Apple, Facebook, Microsoft, X)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = MonoBorderLight)
+                                Text(
+                                    text = "أو التسجيل السريع عبر حساباتك",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MonoMidGray,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                HorizontalDivider(modifier = Modifier.weight(1f), color = MonoBorderLight)
+                            }
+
+                            // Primary: Google / Gmail
+                            OutlinedButton(
+                                onClick = { triggerSocialSignIn(SocialAuthProvider.GOOGLE) },
+                                enabled = busyProvider == null,
+                                border = BorderStroke(1.2.dp, MonoBorderLight),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MonoWhite,
+                                    contentColor = MonoBlack
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag(SocialAuthProvider.GOOGLE.testTag)
+                            ) {
+                                if (busyProvider == SocialAuthProvider.GOOGLE) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MonoBlack)
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFF3F4F6)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("G", fontWeight = FontWeight.ExtraBold, color = Color(0xFFDB4437), fontSize = 14.sp)
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "المتابعة بحساب Google / Gmail",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MonoBlack
+                                    )
+                                }
+                            }
+
+                            // Secondary: Apple
+                            Button(
+                                onClick = { triggerSocialSignIn(SocialAuthProvider.APPLE) },
+                                enabled = busyProvider == null,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MonoBlack,
+                                    contentColor = MonoWhite
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag(SocialAuthProvider.APPLE.testTag)
+                            ) {
+                                if (busyProvider == SocialAuthProvider.APPLE) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MonoWhite)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhoneIphone,
+                                        contentDescription = null,
+                                        tint = MonoWhite,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "المتابعة بحساب Apple",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MonoWhite
+                                    )
+                                }
+                            }
+
+                            // Additional Social Providers Row: Facebook | Microsoft | X
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val extras = listOf(
+                                    Triple(SocialAuthProvider.FACEBOOK, "f", Color(0xFF1877F2)),
+                                    Triple(SocialAuthProvider.MICROSOFT, "MS", Color(0xFF0078D4)),
+                                    Triple(SocialAuthProvider.TWITTER, "𝕏", MonoBlack)
+                                )
+                                extras.forEach { (provider, glyph, glyphColor) ->
+                                    OutlinedButton(
+                                        onClick = { triggerSocialSignIn(provider) },
+                                        enabled = busyProvider == null,
+                                        border = BorderStroke(1.dp, MonoBorderLight),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = MonoWhite,
+                                            contentColor = MonoBlack
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag(provider.testTag)
+                                    ) {
+                                        if (busyProvider == provider) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = glyphColor)
+                                        } else {
+                                            Text(glyph, fontWeight = FontWeight.ExtraBold, color = glyphColor, fontSize = 14.sp)
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = when (provider) {
+                                                    SocialAuthProvider.FACEBOOK -> "فيسبوك"
+                                                    SocialAuthProvider.MICROSOFT -> "مايكروسوفت"
+                                                    else -> "X"
+                                                },
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -665,11 +847,10 @@ fun AuthOtpScreen(
                             BasicTextField(
                                 value = otpValue,
                                 onValueChange = { raw ->
-                                    val digits = raw.filter(Char::isDigit).take(6)
-                                    otpValue = digits
+                                    otpValue = BilingualInput.filterDigits(raw, maxLength = 6)
                                     errorMessage = null
                                 },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = BilingualInput.numberOptions(imeAction = ImeAction.Done),
                                 modifier = Modifier.testTag("otp_code_input"),
                                 decorationBox = {
                                     Row(

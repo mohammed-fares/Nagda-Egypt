@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.BilingualInput
 import com.example.core.InvoiceLineItem
 import com.example.data.AiCatalogStore
 import com.example.data.AppEdition
@@ -392,9 +393,10 @@ fun MerchantPosScreen(
                                         ) {
                                             OutlinedTextField(
                                                 value = curPrice,
-                                                onValueChange = { inlinePrices[req.id] = it.filter(Char::isDigit).take(6) },
+                                                onValueChange = { inlinePrices[req.id] = BilingualInput.filterDigits(it, 6) },
                                                 label = { Text("السعر (ج.م)") },
                                                 singleLine = true,
+                                                keyboardOptions = BilingualInput.numberOptions(),
                                                 modifier = Modifier.width(120.dp).testTag("inline_price_${req.id}")
                                             )
                                             Button(

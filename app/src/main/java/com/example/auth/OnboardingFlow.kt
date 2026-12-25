@@ -34,6 +34,7 @@ private enum class OnboardingStep {
 @Composable
 fun OnboardingFlow(
     initialEdition: AppEdition,
+    onSocialAuthSuccess: (identity: OnboardingIdentity) -> Unit = {},
     onCompleted: (identity: OnboardingIdentity) -> Unit
 ) {
     var step by remember { mutableStateOf(OnboardingStep.ROLE_SELECTION) }
@@ -58,6 +59,7 @@ fun OnboardingFlow(
         OnboardingStep.AUTH_OTP -> AuthOtpScreen(
             selectedEdition = chosenEdition,
             onBack = { step = OnboardingStep.ROLE_SELECTION },
+            onSocialAuthSuccess = onSocialAuthSuccess,
             onOtpVerified = { identity ->
                 pendingIdentity = identity
                 step = OnboardingStep.PERMISSIONS

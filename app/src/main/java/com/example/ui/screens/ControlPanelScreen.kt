@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.BilingualInput
 import com.example.core.CAIRO_DISTRICTS
 import com.example.data.AiMarketingDraft
 import com.example.data.AppConfigStore
@@ -370,6 +371,7 @@ fun ControlPanelScreen(
                             placeholder = { Text("بحث برقم البلاغ، الهاتف، أو لوحة السيارة...") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.textOptions(),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -762,17 +764,19 @@ fun ControlPanelScreen(
                                     if (refType == ReferralRewardType.CASH) {
                                         OutlinedTextField(
                                             value = refAmountText,
-                                            onValueChange = { refAmountText = it.filter(Char::isDigit).take(5) },
+                                            onValueChange = { refAmountText = BilingualInput.filterDigits(it, 5) },
                                             label = { Text("قيمة المكافأة النقدية لكل دعوة (ج.م)") },
                                             singleLine = true,
+                                            keyboardOptions = BilingualInput.numberOptions(),
                                             modifier = Modifier.fillMaxWidth().testTag("admin_reward_amount_input")
                                         )
                                     } else {
                                         OutlinedTextField(
                                             value = refGiftText,
                                             onValueChange = { refGiftText = it },
-                                            label = { Text("اسم الهدية أو قسيمة الصيانة") },
+                                            label = { Text("اسم الهدية أو قسيمة الصيانة (عربي / English)") },
                                             singleLine = true,
+                                            keyboardOptions = BilingualInput.textOptions(),
                                             modifier = Modifier.fillMaxWidth().testTag("admin_reward_gift_input")
                                         )
                                     }
@@ -929,17 +933,19 @@ fun ControlPanelScreen(
                                     OutlinedTextField(
                                         value = campaignTopic,
                                         onValueChange = { campaignTopic = it },
-                                        label = { Text("فكرة الحملة / العرض التسويقي") },
+                                        label = { Text("فكرة الحملة / العرض التسويقي (عربي / English)") },
                                         minLines = 2,
+                                        keyboardOptions = BilingualInput.textOptions(),
                                         modifier = Modifier.fillMaxWidth().testTag("marketing_topic_input")
                                     )
 
                                     if (campaignMode == CampaignType.PAID) {
                                         OutlinedTextField(
                                             value = budgetText,
-                                            onValueChange = { budgetText = it.filter(Char::isDigit).take(6) },
+                                            onValueChange = { budgetText = BilingualInput.filterDigits(it, 6) },
                                             label = { Text("الميزانية المقترحة (ج.م)") },
                                             singleLine = true,
+                                            keyboardOptions = BilingualInput.numberOptions(),
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }

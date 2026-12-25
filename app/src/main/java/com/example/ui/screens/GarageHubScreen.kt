@@ -57,6 +57,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.BilingualInput
 import com.example.data.FuelType
 import com.example.data.NagdaRepository
 import com.example.data.SosRequest
@@ -402,13 +403,13 @@ private fun AddVehicleDialog(
         title = { Text("إضافة سيارة جديدة") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("الماركة") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("vehicle_brand_input"))
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("الموديل") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("vehicle_model_input"))
+                OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("الماركة (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(), modifier = Modifier.fillMaxWidth().testTag("vehicle_brand_input"))
+                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("الموديل (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(), modifier = Modifier.fillMaxWidth().testTag("vehicle_model_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = year, onValueChange = { year = it.filter(Char::isDigit).take(4) }, label = { Text("السنة") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = color, onValueChange = { color = it }, label = { Text("اللون") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = year, onValueChange = { year = BilingualInput.filterDigits(it, 4) }, label = { Text("السنة") }, singleLine = true, keyboardOptions = BilingualInput.numberOptions(), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = color, onValueChange = { color = it }, label = { Text("اللون") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(), modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(value = plate, onValueChange = { plate = it }, label = { Text("رقم اللوحة") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("vehicle_plate_input"))
+                OutlinedTextField(value = plate, onValueChange = { plate = it }, label = { Text("رقم اللوحة (عربي / English)") }, singleLine = true, keyboardOptions = BilingualInput.textOptions(), modifier = Modifier.fillMaxWidth().testTag("vehicle_plate_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(FuelType.PETROL, FuelType.GAS, FuelType.HYBRID).forEach { ft ->
                         FilterChip(

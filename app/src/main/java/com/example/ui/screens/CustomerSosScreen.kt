@@ -97,6 +97,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.BilingualInput
 import com.example.core.CAIRO_DISTRICTS
 import com.example.core.DetectedLocation
 import com.example.core.LocationHelper
@@ -753,9 +754,10 @@ fun CustomerSosScreen(
             OutlinedTextField(
                 value = landmarkText,
                 onValueChange = { landmarkText = it },
-                label = { Text("أقرب علامة مميزة أو محور مروري") },
-                placeholder = { Text("مثال: أمام سيتي ستارز / كوبري 6 أكتوبر") },
+                label = { Text("أقرب علامة مميزة أو محور مروري (عربي / English)") },
+                placeholder = { Text("مثال: أمام سيتي ستارز / City Stars") },
                 singleLine = true,
+                keyboardOptions = BilingualInput.textOptions(),
                 modifier = Modifier.fillMaxWidth().testTag("landmark_input")
             )
         }
@@ -800,10 +802,11 @@ fun CustomerSosScreen(
                     OutlinedTextField(
                         value = descriptionText,
                         onValueChange = { descriptionText = it },
-                        label = { Text("اوصف العطل بالعامية المصرية (أو بالصوت)") },
-                        placeholder = { Text("مثال: فيه صوت تخبيط في الموتور والعربية بتقطع") },
+                        label = { Text("اوصف العطل بالعربية أو الإنجليزية (أو بالصوت)") },
+                        placeholder = { Text("مثال: صوت تخبيط في الموتور / engine knocking") },
                         minLines = 2,
                         maxLines = 4,
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("fault_description_input")
                     )
 
@@ -1625,6 +1628,7 @@ private fun RatingDialog(
                     value = comment,
                     onValueChange = { comment = it },
                     label = { Text("ملاحظاتك عن الأمانة وجودة الإصلاح") },
+                    keyboardOptions = BilingualInput.textOptions(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

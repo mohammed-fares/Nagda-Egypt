@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.BilingualInput
 import com.example.data.SosRequest
 import com.example.data.SosStatus
 import com.example.ui.theme.EmergencyRed
@@ -574,9 +575,10 @@ fun TechnicianAcceptedSosManagementScreen(
                         ) {
                             OutlinedTextField(
                                 value = laborAmountText,
-                                onValueChange = { laborAmountText = it.filter(Char::isDigit).take(6) },
+                                onValueChange = { laborAmountText = BilingualInput.filterDigits(it, 6) },
                                 label = { Text("مصنعية / قطع غيار (ج.م)") },
                                 singleLine = true,
+                                keyboardOptions = BilingualInput.numberOptions(),
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(12.dp))

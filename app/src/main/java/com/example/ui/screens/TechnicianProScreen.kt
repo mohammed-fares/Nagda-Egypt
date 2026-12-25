@@ -83,6 +83,7 @@ import com.example.data.SosStatus
 import com.example.data.SubscriptionTier
 import com.example.data.UserProfile
 import com.example.data.WalletTransaction
+import com.example.core.BilingualInput
 import com.example.core.LocationHelper
 import com.example.core.ParsedVehicleSticker
 import com.example.core.QrCodeUtils
@@ -322,9 +323,10 @@ fun TechnicianProScreen(
                         Text("أدخل الكود المكون من 4 أرقام الظاهر على شاشة هاتف العميل لصرف عربون الانتقال.")
                         OutlinedTextField(
                             value = code,
-                            onValueChange = { if (it.length <= 4) code = it.filter(Char::isDigit) },
+                            onValueChange = { code = BilingualInput.filterDigits(it, 4) },
                             label = { Text("كود الوصول (4 أرقام)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.numberOptions(),
                             modifier = Modifier.fillMaxWidth().testTag("otp_entry_field")
                         )
                     }
@@ -349,9 +351,10 @@ fun TechnicianProScreen(
                         Text("أدخل قيمة الإصلاح النهائية (ج.م). تُخصم عمولة المنصة 15% تلقائياً ويُفعّل ضمان 7 أيام للعميل.")
                         OutlinedTextField(
                             value = amount,
-                            onValueChange = { amount = it.filter(Char::isDigit) },
+                            onValueChange = { amount = BilingualInput.filterDigits(it) },
                             label = { Text("قيمة الإصلاح (ج.م)") },
                             singleLine = true,
+                            keyboardOptions = BilingualInput.numberOptions(),
                             modifier = Modifier.fillMaxWidth().testTag("repair_total_field")
                         )
                     }
@@ -1009,9 +1012,10 @@ fun TechnicianProScreen(
                     }
                     OutlinedTextField(
                         value = amountStr,
-                        onValueChange = { amountStr = it.filter(Char::isDigit).take(6) },
+                        onValueChange = { amountStr = BilingualInput.filterDigits(it, 6) },
                         label = { Text("المبلغ المطلوب (ج.م)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.numberOptions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1042,9 +1046,10 @@ fun TechnicianProScreen(
                     Text("أدخل الكود المكون من 4 أرقام الظاهر على شاشة هاتف العميل لصرف عربون الانتقال.")
                     OutlinedTextField(
                         value = code,
-                        onValueChange = { if (it.length <= 4) code = it.filter(Char::isDigit) },
+                        onValueChange = { code = BilingualInput.filterDigits(it, 4) },
                         label = { Text("كود الوصول (4 أرقام)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.numberOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("otp_entry_field")
                     )
                 }
@@ -1070,9 +1075,10 @@ fun TechnicianProScreen(
                     Text("أدخل قيمة الإصلاح النهائية (ج.م). تُخصم عمولة المنصة 15% تلقائياً ويُفعّل ضمان 7 أيام للعميل.")
                     OutlinedTextField(
                         value = amount,
-                        onValueChange = { amount = it.filter(Char::isDigit) },
+                        onValueChange = { amount = BilingualInput.filterDigits(it) },
                         label = { Text("قيمة الإصلاح (ج.م)") },
                         singleLine = true,
+                        keyboardOptions = BilingualInput.numberOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("repair_total_field")
                     )
                 }
@@ -1114,6 +1120,7 @@ fun TechnicianProScreen(
                         value = note,
                         onValueChange = { note = it },
                         label = { Text("ملاحظة سريعة عن العميل (اختياري)") },
+                        keyboardOptions = BilingualInput.textOptions(),
                         modifier = Modifier.fillMaxWidth().testTag("tech_rate_customer_comment")
                     )
                 }
