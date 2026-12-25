@@ -49,6 +49,21 @@ jobs:
       - name: Validate Gradle wrapper
         run: ./gradlew --version
 
+      # The project uses a custom debugConfig pointing to this file.
+      # Generate an ephemeral Android debug keystore on the runner; never use it for release signing.
+      - name: Generate CI debug keystore
+        run: |
+          keytool -genkeypair -v \\
+            -keystore debug.keystore \\
+            -storetype JKS \\
+            -storepass android \\
+            -alias androiddebugkey \\
+            -keypass android \\
+            -dname "CN=Android Debug,O=Android,C=US" \\
+            -keyalg RSA \\
+            -keysize 2048 \\
+            -validity 10000
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
