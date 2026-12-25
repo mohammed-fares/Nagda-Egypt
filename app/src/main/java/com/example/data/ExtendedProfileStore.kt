@@ -45,9 +45,13 @@ data class ExtendedProfile(
     val payoutMethod: String = "إنستاباي",
     val payoutAccountNumber: String = "",
     val payoutAccountHolder: String = "",
-    // Merchant store profile
+    // Merchant store profile & optional VAT invoicing
     val storeName: String = "",
     val commercialReg: String = "",
+    val taxNumber: String = "",
+    val commercialRegFileName: String = "",
+    val commercialRegUri: String = "",
+    val vatEnabled: Boolean = true,
     val workingHours: String = "يومياً 9 ص – 11 م",
     val merchantCategories: String = "فرامل، كهرباء، تبريد، سيور وفلاتر",
     val merchantDeliveryAvailable: Boolean = true,
@@ -90,7 +94,7 @@ class ExtendedProfileStore(context: Context) {
                 listOf("ميكانيكا محركات", "بطاريات ودينامو", "فحص كمبيوتر OBD-II")
             }
             ExtendedProfile(
-                fullName = j.optString("fullName", fallbackName),
+                fullName = j.optString("fullName", fallbackName).ifBlank { fallbackName },
                 phone = j.optString("phone", if (isPhone) fallbackContact else ""),
                 whatsapp = j.optString("whatsapp", if (isPhone) fallbackContact else ""),
                 email = j.optString("email", if (!isPhone) fallbackContact else ""),
@@ -117,6 +121,10 @@ class ExtendedProfileStore(context: Context) {
                 payoutAccountHolder = j.optString("payoutAccountHolder", ""),
                 storeName = j.optString("storeName", ""),
                 commercialReg = j.optString("commercialReg", ""),
+                taxNumber = j.optString("taxNumber", ""),
+                commercialRegFileName = j.optString("commercialRegFileName", ""),
+                commercialRegUri = j.optString("commercialRegUri", ""),
+                vatEnabled = j.optBoolean("vatEnabled", true),
                 workingHours = j.optString("workingHours", "يومياً 9 ص – 11 م"),
                 merchantCategories = j.optString("merchantCategories", "فرامل، كهرباء، تبريد، سيور وفلاتر"),
                 merchantDeliveryAvailable = j.optBoolean("merchantDeliveryAvailable", true),
@@ -164,6 +172,10 @@ class ExtendedProfileStore(context: Context) {
             put("payoutAccountHolder", profile.payoutAccountHolder.trim())
             put("storeName", profile.storeName.trim())
             put("commercialReg", profile.commercialReg.trim())
+            put("taxNumber", profile.taxNumber.trim())
+            put("commercialRegFileName", profile.commercialRegFileName.trim())
+            put("commercialRegUri", profile.commercialRegUri.trim())
+            put("vatEnabled", profile.vatEnabled)
             put("workingHours", profile.workingHours.trim())
             put("merchantCategories", profile.merchantCategories.trim())
             put("merchantDeliveryAvailable", profile.merchantDeliveryAvailable)

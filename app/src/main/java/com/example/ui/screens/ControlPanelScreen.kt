@@ -101,7 +101,9 @@ import com.example.ui.theme.EmergencyRedSoft
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoCharcoal
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldBright
 import com.example.ui.theme.PremiumGoldSoft
 import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldSoft
@@ -188,19 +190,23 @@ fun ControlPanelScreen(
                         .fillMaxHeight()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .background(NagdaGradients.ObsidianSurface)
+                            .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.padding(vertical = 8.dp)) {
                             Text("نجدة مصر", color = MonoWhite, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                            Text("لوحة التحكم والإدارة", color = PremiumGold, style = MaterialTheme.typography.labelSmall)
+                            Text("لوحة التحكم والإدارة", color = PremiumGoldBright, style = MaterialTheme.typography.labelSmall)
                         }
-                        HorizontalDivider(color = MonoWhite.copy(alpha = 0.14f))
+                        HorizontalDivider(color = PremiumGold.copy(alpha = 0.2f))
                         ADMIN_NAV_ITEMS.forEach { item ->
                             val active = selectedSection == item.index
                             Surface(
-                                color = if (active) MonoWhite else Color.Transparent,
+                                color = if (active) PremiumGold.copy(alpha = 0.16f) else Color.Transparent,
                                 shape = RoundedCornerShape(12.dp),
+                                border = if (active) BorderStroke(1.dp, PremiumGold.copy(alpha = 0.65f)) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { selectedSection = item.index }
@@ -214,12 +220,12 @@ fun ControlPanelScreen(
                                     Icon(
                                         imageVector = item.icon,
                                         contentDescription = null,
-                                        tint = if (active) MonoBlack else MonoWhite.copy(alpha = 0.78f),
+                                        tint = if (active) PremiumGoldBright else MonoWhite.copy(alpha = 0.72f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
                                         text = item.label,
-                                        color = if (active) MonoBlack else MonoWhite,
+                                        color = if (active) MonoWhite else MonoWhite.copy(alpha = 0.82f),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium
                                     )

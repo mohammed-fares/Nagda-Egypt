@@ -40,6 +40,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppEdition
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
+import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldBorder
+import com.example.ui.theme.PremiumGoldDark
+import com.example.ui.theme.PremiumGoldSoft
+import com.example.ui.theme.RouteEmerald
+import com.example.ui.theme.RouteEmeraldDark
+import com.example.ui.theme.RouteEmeraldSoft
 
 fun AppEdition.icon(): ImageVector = when (this) {
     AppEdition.CUSTOMER -> Icons.Rounded.DirectionsCar
@@ -56,43 +64,28 @@ fun EditionOptionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val secondaryColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
-    val badgeBg = if (selected) {
-        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
+    val contentColor = if (selected) MonoWhite else MaterialTheme.colorScheme.onSurface
+    val secondaryColor = if (selected) MonoWhite.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val borderColor = if (selected) PremiumGold else MaterialTheme.colorScheme.outlineVariant
+    val badgeBg = if (selected) PremiumGold.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant
+    val badgeTint = if (selected) PremiumGold else MaterialTheme.colorScheme.onSurface
 
     Surface(
-        color = containerColor,
-        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MonoBlack else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 4.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("edition_card_${edition.roleKey}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .then(
+                    if (selected) Modifier.background(NagdaGradients.ObsidianGoldCard) else Modifier
+                )
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -110,7 +103,7 @@ fun EditionOptionCard(
                     Icon(
                         imageVector = edition.icon(),
                         contentDescription = null,
-                        tint = contentColor,
+                        tint = badgeTint,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -133,7 +126,7 @@ fun EditionOptionCard(
                             Text(
                                 text = if (isEnglish) edition.audienceEn else edition.audienceAr,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = contentColor,
+                                color = badgeTint,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -149,7 +142,7 @@ fun EditionOptionCard(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = if (isEnglish) "Selected" else "النسخة المختارة",
-                        tint = contentColor,
+                        tint = PremiumGold,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -163,7 +156,7 @@ fun EditionOptionCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                        color = PremiumGold.copy(alpha = 0.25f),
                         thickness = 1.dp
                     )
                     Spacer(Modifier.height(2.dp))
@@ -176,7 +169,7 @@ fun EditionOptionCard(
                                 modifier = Modifier
                                     .size(5.dp)
                                     .clip(CircleShape)
-                                    .background(contentColor)
+                                    .background(RouteEmerald)
                             )
                             Text(
                                 text = feature,
@@ -203,6 +196,13 @@ fun ActiveEditionTopBar(
     onToggleCurrency: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val badgeColors = when (edition) {
+        AppEdition.CUSTOMER -> Triple(MonoBlack, MonoWhite, PremiumGold.copy(alpha = 0.55f))
+        AppEdition.TECHNICIAN -> Triple(RouteEmeraldSoft, RouteEmeraldDark, RouteEmerald.copy(alpha = 0.45f))
+        AppEdition.MERCHANT -> Triple(PremiumGoldSoft, PremiumGoldDark, PremiumGoldBorder)
+        AppEdition.ADMIN -> Triple(MonoBlack, PremiumGold, PremiumGold)
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth()
@@ -219,20 +219,11 @@ fun ActiveEditionTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = edition.icon(),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    NagdaLogo(
+                        size = 34.dp,
+                        goldRim = edition == AppEdition.ADMIN,
+                        badgeBorderColor = MaterialTheme.colorScheme.surface
+                    )
                     Column {
                         Text(
                             text = if (isEnglish) "Nagda Egypt" else "نجدة مصر",
@@ -250,11 +241,11 @@ fun ActiveEditionTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     // Currency toggle pill
                     Surface(
-                        color = Color.Transparent,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(50.dp),
                         modifier = Modifier
                             .clickable(onClick = onToggleCurrency)
@@ -265,13 +256,13 @@ fun ActiveEditionTopBar(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                         )
                     }
 
                     // Bilingual toggle pill
                     Surface(
-                        color = Color.Transparent,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(50.dp),
                         modifier = Modifier
                             .clickable(onClick = onToggleLanguage)
@@ -282,35 +273,36 @@ fun ActiveEditionTopBar(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                         )
                     }
 
-                    // Light / Dark Monochrome toggle (full 48dp touch target)
+                    // Light / Dark Obsidian toggle (full 48dp touch target)
                     IconButton(
                         onClick = onToggleDarkMono,
                         modifier = Modifier.testTag("toggle_monochrome_theme_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Contrast,
-                            contentDescription = if (isDarkMono) "التبديل للأبيض" else "التبديل للأسود",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            contentDescription = if (isDarkMono) "التبديل للوضع الفاتح" else "التبديل للوضع الداكن",
+                            tint = if (isDarkMono) PremiumGold else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    // Static active edition badge
+                    // Role-accented edition badge
                     Surface(
-                        color = MaterialTheme.colorScheme.primary,
+                        color = badgeColors.first,
                         shape = RoundedCornerShape(50.dp),
+                        border = BorderStroke(1.dp, badgeColors.third),
                         modifier = Modifier.testTag("active_edition_badge")
                     ) {
                         Text(
                             text = if (isEnglish) edition.shortTitleEn else edition.shortTitleAr,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            fontWeight = FontWeight.ExtraBold,
+                            color = badgeColors.second,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                         )
                     }
                 }

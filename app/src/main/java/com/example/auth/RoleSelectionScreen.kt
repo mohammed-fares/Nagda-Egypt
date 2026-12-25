@@ -49,6 +49,8 @@ import com.example.ui.theme.MonoCharcoal
 import com.example.ui.theme.MonoNeutralGray
 import com.example.ui.theme.MonoOffWhite
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
+import com.example.ui.theme.PremiumGold
 
 private data class RoleCardSpec(
     val edition: AppEdition,
@@ -114,7 +116,7 @@ fun RoleSelectionScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    NagdaLogo(size = 86.dp)
+                    NagdaLogo(size = 86.dp, goldRim = true)
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "نجدة مصر",
@@ -175,17 +177,20 @@ private fun RoleSelectionCard(
     spec: RoleCardSpec,
     onClick: () -> Unit
 ) {
-    val containerColor = if (spec.isPrimaryHighlighted) MonoBlack else MonoWhite
     val contentColor = if (spec.isPrimaryHighlighted) MonoWhite else MonoBlack
-    val badgeBg = if (spec.isPrimaryHighlighted) MonoWhite else MonoCharcoal
-    val badgeIconTint = if (spec.isPrimaryHighlighted) MonoBlack else MonoWhite
-    val border = if (spec.isPrimaryHighlighted) null else BorderStroke(1.dp, MonoBorderLight)
+    val badgeBg = if (spec.isPrimaryHighlighted) PremiumGold.copy(alpha = 0.22f) else MonoBlack
+    val badgeIconTint = if (spec.isPrimaryHighlighted) PremiumGold else MonoWhite
+    val border = if (spec.isPrimaryHighlighted) {
+        BorderStroke(1.2.dp, PremiumGold.copy(alpha = 0.72f))
+    } else {
+        BorderStroke(1.dp, MonoBorderLight)
+    }
 
     Surface(
-        color = containerColor,
+        color = if (spec.isPrimaryHighlighted) MonoBlack else MonoWhite,
         shape = RoundedCornerShape(18.dp),
         border = border,
-        shadowElevation = if (spec.isPrimaryHighlighted) 4.dp else 1.dp,
+        shadowElevation = if (spec.isPrimaryHighlighted) 5.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .height(74.dp)
@@ -195,6 +200,9 @@ private fun RoleSelectionCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (spec.isPrimaryHighlighted) Modifier.background(NagdaGradients.ObsidianGoldCard) else Modifier
+                )
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)

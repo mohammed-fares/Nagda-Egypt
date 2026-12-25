@@ -67,11 +67,17 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ChatMessage
 import com.example.data.RadarPin
 import com.example.data.RadarPinKind
+import com.example.ui.theme.EmergencyRed
 import com.example.ui.theme.IncidentCrimson
+import com.example.ui.theme.MapWaterLight
+import com.example.ui.theme.MonoBlack
+import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.NagdaNavy
 import com.example.ui.theme.NagdaNavyLight
 import com.example.ui.theme.OasisEmerald
+import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.RescueAmber
+import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.TransitBlue
 import kotlinx.coroutines.delay
 
@@ -120,34 +126,30 @@ fun LiveCairoRadarCanvas(
             .fillMaxWidth()
             .height(220.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF0A0A0A), Color(0xFF1A1A1E), Color(0xFF0F0F12))
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+            .background(NagdaGradients.ObsidianGoldCard)
+            .border(1.2.dp, PremiumGold.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 
-            // Subtle monochrome radar grid
+            // Subtle radar grid
             val gridColor = Color.White.copy(alpha = 0.08f)
             for (i in 1..4) {
                 drawLine(gridColor, Offset(w * i / 5f, 0f), Offset(w * i / 5f, h), strokeWidth = 1f)
                 drawLine(gridColor, Offset(0f, h * i / 5f), Offset(w, h * i / 5f), strokeWidth = 1f)
             }
 
-            // Nile River curve rendered in soft silver-gray
+            // Nile River curve rendered in soft Cairo Nile blue
             val nilePath = Path().apply {
                 moveTo(w * 0.45f, 0f)
                 cubicTo(w * 0.40f, h * 0.30f, w * 0.48f, h * 0.55f, w * 0.41f, h)
             }
-            drawPath(nilePath, color = Color(0xFF71717A).copy(alpha = 0.45f), style = Stroke(width = 16f))
+            drawPath(nilePath, color = MapWaterLight.copy(alpha = 0.42f), style = Stroke(width = 16f))
 
-            // Ring Road loop outline in light mist gray
+            // Ring Road loop outline in warm gold mist
             drawOval(
-                color = Color(0xFFD4D4D8).copy(alpha = 0.30f),
+                color = PremiumGold.copy(alpha = 0.38f),
                 topLeft = Offset(w * 0.12f, h * 0.14f),
                 size = androidx.compose.ui.geometry.Size(w * 0.76f, h * 0.72f),
                 style = Stroke(
@@ -156,34 +158,34 @@ fun LiveCairoRadarCanvas(
                 )
             )
 
-            // Monochrome radar sweep ring
+            // Emerald radar sweep ring
             drawCircle(
-                color = Color.White.copy(alpha = (1f - pulse) * 0.38f),
+                color = RouteEmerald.copy(alpha = (1f - pulse) * 0.42f),
                 radius = pulse * (w.coerceAtMost(h) * 0.55f),
                 center = Offset(w * 0.5f, h * 0.48f),
-                style = Stroke(width = 2f)
+                style = Stroke(width = 2.5f)
             )
 
-            // Pure Monochrome Pins with distinct visual weight
+            // Semantic Pins matching Operations Room Dashboard
             pins.forEach { pin ->
                 val cx = w * pin.x
                 val cy = h * pin.y
                 val pinColor = when (pin.kind) {
-                    RadarPinKind.AVAILABLE_TECH -> Color(0xFFFFFFFF)
-                    RadarPinKind.ACTIVE_JOB -> Color(0xFFD4D4D8)
-                    RadarPinKind.DELAYED_ALERT -> Color(0xFFFFFFFF)
-                    RadarPinKind.PARTNER_WORKSHOP -> Color(0xFFA1A1AA)
+                    RadarPinKind.AVAILABLE_TECH -> RouteEmerald
+                    RadarPinKind.ACTIVE_JOB -> PremiumGold
+                    RadarPinKind.DELAYED_ALERT -> EmergencyRed
+                    RadarPinKind.PARTNER_WORKSHOP -> Color(0xFF93C5FD)
                 }
                 if (pin.kind == RadarPinKind.DELAYED_ALERT || pin.id == selectedPinId) {
                     drawCircle(
-                        color = Color.White.copy(alpha = (1f - pulse) * 0.55f),
+                        color = pinColor.copy(alpha = (1f - pulse) * 0.65f),
                         radius = 12f + pulse * 26f,
                         center = Offset(cx, cy),
-                        style = Stroke(width = 2.5f)
+                        style = Stroke(width = 2.8f)
                     )
                 }
                 drawCircle(color = pinColor, radius = if (pin.id == selectedPinId) 12f else 9f, center = Offset(cx, cy))
-                drawCircle(color = Color(0xFF0A0A0A), radius = 3.5f, center = Offset(cx, cy))
+                drawCircle(color = Color.White, radius = 3.2f, center = Offset(cx, cy))
             }
         }
 
@@ -203,20 +205,21 @@ fun LiveCairoRadarCanvas(
             }
         }
 
-        // Monochrome Legend overlay
+        // Semantic Legend overlay
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp)
-                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                .border(1.dp, PremiumGold.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LegendDot(Color.White, "متاح")
-            LegendDot(Color(0xFFD4D4D8), "جاري")
-            LegendDot(Color.White, "عاجل")
-            LegendDot(Color(0xFFA1A1AA), "ورشة")
+            LegendDot(RouteEmerald, "متاح")
+            LegendDot(PremiumGold, "جاري")
+            LegendDot(EmergencyRed, "عاجل")
+            LegendDot(Color(0xFF93C5FD), "ورشة")
         }
     }
 }
@@ -251,8 +254,9 @@ fun LiveRouteTrackingCanvas(
         modifier = modifier
             .fillMaxWidth()
             .height(120.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.horizontalGradient(listOf(NagdaNavy, NagdaNavyLight)))
+            .clip(RoundedCornerShape(18.dp))
+            .background(NagdaGradients.ObsidianGoldCard)
+            .border(1.dp, PremiumGold.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
             .padding(12.dp)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -265,23 +269,24 @@ fun LiveRouteTrackingCanvas(
 
             // Dashed full route
             drawLine(
-                color = Color.White.copy(alpha = 0.25f),
+                color = Color.White.copy(alpha = 0.28f),
                 start = start,
                 end = end,
                 strokeWidth = 6f,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
             )
-            // Covered amber route
-            drawLine(color = RescueAmber, start = start, end = current, strokeWidth = 6f)
+            // Covered emerald route
+            drawLine(color = RouteEmerald, start = start, end = current, strokeWidth = 7f)
 
             // Customer car marker
-            drawCircle(color = OasisEmerald, radius = 12f, center = end)
-            drawCircle(color = Color.White, radius = 5f, center = end)
+            drawCircle(color = RouteEmerald.copy(alpha = 0.28f), radius = 20f, center = end)
+            drawCircle(color = RouteEmerald, radius = 11f, center = end)
+            drawCircle(color = Color.White, radius = 4.5f, center = end)
 
-            // Scooter tech marker
-            drawCircle(color = RescueAmber.copy(alpha = 0.35f), radius = 22f, center = current)
-            drawCircle(color = RescueAmber, radius = 11f, center = current)
-            drawCircle(color = Color.White, radius = 4f, center = current)
+            // Scooter tech marker in glowing gold
+            drawCircle(color = PremiumGold.copy(alpha = 0.32f), radius = 22f, center = current)
+            drawCircle(color = PremiumGold, radius = 11f, center = current)
+            drawCircle(color = MonoBlack, radius = 4f, center = current)
         }
 
         Row(
@@ -294,9 +299,9 @@ fun LiveRouteTrackingCanvas(
                 contentColor = Color.White
             )
             StatusPill(
-                text = if (statusArrived) "وصل الفني" else "الوصول خلال $etaMinutes دق",
-                containerColor = if (statusArrived) OasisEmerald else RescueAmber,
-                contentColor = Color.White
+                text = if (statusArrived) "وصل الفني ✓" else "الوصول خلال $etaMinutes دق",
+                containerColor = if (statusArrived) RouteEmerald else PremiumGold,
+                contentColor = if (statusArrived) Color.White else MonoBlack
             )
         }
     }

@@ -37,20 +37,27 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -86,15 +93,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.InvoiceLineItem
+import com.example.core.InvoicePrintHelper
+import com.example.core.VatInvoice
 import com.example.data.AiCatalogStore
 import com.example.data.AppConfigStore
 import com.example.data.AppEdition
+import com.example.data.ExtendedProfileStore
 import com.example.data.MerchantCatalogItem
 import com.example.data.NagdaAiService
 import com.example.ui.theme.EmergencyRed
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoCharcoal
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldDark
 import com.example.ui.theme.PremiumGoldSoft
@@ -117,10 +129,13 @@ fun MerchantPosTabContent(
     isEnglish: Boolean,
     onNotify: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val profileStore = remember(context) { ExtendedProfileStore(context) }
     val items by catalogStore.items.collectAsStateWithLifecycle()
     var search by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("الكل") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var pendingInvoiceLines by remember { mutableStateOf<List<InvoiceLineItem>?>(null) }
     val cart = remember { mutableStateMapOf<String, Int>() }
 
     val filtered = remember(items, search, selectedCategory) {
@@ -259,10 +274,18 @@ fun MerchantPosTabContent(
                     }
                     Button(
                         onClick = {
-                            cart.forEach { (id, qty) -> catalogStore.decrementStock(id, qty) }
-                            catalogStore.addSaleRevenue(cartTotalEgp)
-                            cart.clear()
-                            onNotify("تم إصدار الفاتورة بنجاح وإضافة ${formatMerchantMoney(cartTotalEgp, currencyCode)} لمحفظتك ✓")
+                            val lines = cart.entries.mapNotNull { (id, qty) ->
+                                val item = items.firstOrNull { it.id == id } ?: return@mapNotNull null
+                                InvoiceLineItem(
+                                    name = item.name,
+                                    oemCode = item.oemCode,
+                                    qty = qty,
+                                    unitPriceEgp = item.priceEgp
+                                )
+                            }
+                            if (lines.isNotEmpty()) {
+                                pendingInvoiceLines = lines
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = PremiumGold, contentColor = MonoBlack),
                         shape = RoundedCornerShape(12.dp),
@@ -275,6 +298,39 @@ fun MerchantPosTabContent(
                 }
             }
         }
+    }
+
+    pendingInvoiceLines?.let { lines ->
+        val merchantExt = remember(context, lines) {
+            profileStore.load(
+                edition = AppEdition.MERCHANT,
+                fallbackName = "تاجر معتمد",
+                fallbackContact = "",
+                fallbackDistrict = "مدينة نصر"
+            )
+        }
+        VatInvoicePreviewDialog(
+            storeName = merchantExt.storeName.ifBlank { "مركز النيل لقطع الغيار" },
+            merchantName = merchantExt.fullName.ifBlank { "صاحب المتجر" },
+            commercialReg = merchantExt.commercialReg,
+            taxNumber = merchantExt.taxNumber,
+            customerLabel = "عميل مباشر — نقطة البيع POS",
+            lines = lines,
+            defaultIncludeVat = merchantExt.vatEnabled,
+            currencyCode = currencyCode,
+            confirmButtonLabel = "تأكيد وحفظ البيع",
+            onDismiss = { pendingInvoiceLines = null },
+            onConfirm = { invoice ->
+                cart.forEach { (id, qty) -> catalogStore.decrementStock(id, qty) }
+                catalogStore.addSaleRevenue(invoice.grandTotalEgp)
+                cart.clear()
+                pendingInvoiceLines = null
+                onNotify(
+                    "تم إصدار الفاتورة ${invoice.invoiceNumber} وإضافة ${formatMerchantMoney(invoice.grandTotalEgp, currencyCode)} لمحفظتك ✓"
+                )
+            },
+            onNotify = onNotify
+        )
     }
 
     if (showAddDialog) {
@@ -746,6 +802,43 @@ fun MerchantWalletTabContent(
 ) {
     val context = LocalContext.current
     val configStore = remember(context) { AppConfigStore(context) }
+    val profileStore = remember(context) { ExtendedProfileStore(context) }
+    var merchantExt by remember(context) {
+        mutableStateOf(
+            profileStore.load(
+                edition = AppEdition.MERCHANT,
+                fallbackName = "تاجر معتمد",
+                fallbackContact = "",
+                fallbackDistrict = "مدينة نصر"
+            )
+        )
+    }
+    var ownerNameInput by remember(merchantExt.fullName) { mutableStateOf(merchantExt.fullName) }
+    var storeNameInput by remember(merchantExt.storeName) { mutableStateOf(merchantExt.storeName) }
+    var commercialRegInput by remember(merchantExt.commercialReg) { mutableStateOf(merchantExt.commercialReg) }
+    var taxNumberInput by remember(merchantExt.taxNumber) { mutableStateOf(merchantExt.taxNumber) }
+    var commercialFileName by remember(merchantExt.commercialRegFileName) { mutableStateOf(merchantExt.commercialRegFileName) }
+    var commercialFileUri by remember(merchantExt.commercialRegUri) { mutableStateOf(merchantExt.commercialRegUri) }
+    var vatEnabledInput by remember(merchantExt.vatEnabled) { mutableStateOf(merchantExt.vatEnabled) }
+
+    val commercialDocPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val pickedName = uri.lastPathSegment?.substringAfterLast('/')?.take(42).orEmpty()
+                .ifBlank { "سجل_تجاري_مرفق.pdf" }
+            commercialFileName = pickedName
+            commercialFileUri = uri.toString()
+            val updated = merchantExt.copy(
+                commercialRegFileName = pickedName,
+                commercialRegUri = uri.toString()
+            )
+            profileStore.save(AppEdition.MERCHANT, updated)
+            merchantExt = updated
+            onNotify("تم إرفاق الملف التجاري «$pickedName» بنجاح ✓")
+        }
+    }
+
     val balanceEgp by catalogStore.merchantBalanceEgp.collectAsStateWithLifecycle()
     val repliesToday by catalogStore.autoRepliesToday.collectAsStateWithLifecycle()
     var showWithdraw by remember { mutableStateOf(false) }
@@ -759,11 +852,16 @@ fun MerchantWalletTabContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MonoBlack),
+            Surface(
+                color = Color.Transparent,
                 shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.5.dp, PremiumGold),
-                modifier = Modifier.fillMaxWidth().testTag("merchant_gold_wallet_card")
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(NagdaGradients.ObsidianGoldCard)
+                    .testTag("merchant_gold_wallet_card")
             ) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -795,6 +893,151 @@ fun MerchantWalletTabContent(
                         Text("سحب الأرباح الآن", fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        // Store Info, Optional Commercial Reg File, VAT 14% Toggle & Printer Test Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, PremiumGold.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth().testTag("merchant_store_tax_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(MonoBlack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Storefront, contentDescription = null, tint = PremiumGold, modifier = Modifier.size(18.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("بيانات المتجر والفواتير الضريبية والطابعة", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleSmall)
+                            Text("السجل والملف التجاري اختياري لإصدار فواتير القيمة المضافة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = storeNameInput,
+                        onValueChange = { storeNameInput = it },
+                        label = { Text("اسم المحل / المتجر") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("merchant_wallet_store_name")
+                    )
+                    OutlinedTextField(
+                        value = ownerNameInput,
+                        onValueChange = { ownerNameInput = it },
+                        label = { Text("اسم التاجر / المسؤول") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("merchant_wallet_owner_name")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = commercialRegInput,
+                            onValueChange = { commercialRegInput = it },
+                            label = { Text("السجل التجاري (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = taxNumberInput,
+                            onValueChange = { taxNumberInput = it },
+                            label = { Text("الرقم الضريبي (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { commercialDocPicker.launch(arrayOf("application/pdf", "image/*")) },
+                        border = BorderStroke(1.dp, if (commercialFileName.isNotBlank()) RouteEmerald else MonoBlack),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("merchant_attach_commercial_doc")
+                    ) {
+                        Icon(
+                            imageVector = if (commercialFileName.isNotBlank()) Icons.Rounded.CheckCircle else Icons.Rounded.AttachFile,
+                            contentDescription = null,
+                            tint = if (commercialFileName.isNotBlank()) RouteEmeraldDark else MonoBlack,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (commercialFileName.isNotBlank()) "مرفق: $commercialFileName" else "إرفاق الملف التجاري (PDF / صورة - اختياري)",
+                            color = if (commercialFileName.isNotBlank()) RouteEmeraldDark else MonoBlack,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("تفعيل ضريبة القيمة المضافة (14%)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            Text("تُضاف تلقائياً للفواتير الصادرة من POS والطلبات", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = vatEnabledInput,
+                            onCheckedChange = { vatEnabledInput = it },
+                            modifier = Modifier.testTag("merchant_vat_switch")
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val updated = merchantExt.copy(
+                                    fullName = ownerNameInput.trim(),
+                                    storeName = storeNameInput.trim(),
+                                    commercialReg = commercialRegInput.trim(),
+                                    taxNumber = taxNumberInput.trim(),
+                                    commercialRegFileName = commercialFileName,
+                                    commercialRegUri = commercialFileUri,
+                                    vatEnabled = vatEnabledInput
+                                )
+                                profileStore.save(AppEdition.MERCHANT, updated)
+                                merchantExt = updated
+                                onNotify("تم حفظ بيانات المتجر والفواتير الضريبية بنجاح ✓")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("merchant_save_store_btn")
+                        ) {
+                            Text("حفظ البيانات", fontWeight = FontWeight.ExtraBold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val testInvoice = InvoicePrintHelper.buildInvoice(
+                                    storeName = storeNameInput.ifBlank { "مركز النيل لقطع الغيار" },
+                                    merchantName = ownerNameInput.ifBlank { "التاجر المعتمد" },
+                                    commercialReg = commercialRegInput,
+                                    taxNumber = taxNumberInput,
+                                    customerLabel = "اختبار طابعة الكاشير / POS",
+                                    lines = listOf(
+                                        InvoiceLineItem("قطعة غيار تجريبية (اختبار طباعة)", "OEM-TEST", 1, 100)
+                                    ),
+                                    includeVat = vatEnabledInput,
+                                    attachedToPackage = true
+                                )
+                                InvoicePrintHelper.printViaAndroidPrintManager(context, testInvoice, onNotify)
+                            },
+                            border = BorderStroke(1.dp, PremiumGoldDark),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(48.dp).testTag("merchant_test_printer_btn")
+                        ) {
+                            Icon(Icons.Rounded.Print, contentDescription = "اختبار الطابعة", tint = PremiumGoldDark, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("اختبار الطابعة", color = PremiumGoldDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -839,7 +1082,7 @@ fun MerchantWalletTabContent(
 
         item {
             ReferralRewardsCard(
-                userDisplayName = "مركز النيل لقطع الغيار",
+                userDisplayName = storeNameInput.ifBlank { "مركز النيل لقطع الغيار" },
                 configStore = configStore,
                 onNotify = onNotify
             )
@@ -954,3 +1197,180 @@ private fun AddCatalogItemDialog(
         }
     )
 }
+
+/**
+ * Shared VAT invoice preview & Android PrintManager / POS cashier print dialog
+ * used by both Merchant POS checkout and Merchant order dispatch.
+ */
+@Composable
+fun VatInvoicePreviewDialog(
+    storeName: String,
+    merchantName: String,
+    commercialReg: String,
+    taxNumber: String,
+    customerLabel: String,
+    lines: List<InvoiceLineItem>,
+    defaultIncludeVat: Boolean,
+    currencyCode: String,
+    confirmButtonLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (VatInvoice) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var includeVat by remember { mutableStateOf(defaultIncludeVat) }
+    var attachedToPackage by remember { mutableStateOf(true) }
+
+    val invoice = remember(storeName, merchantName, commercialReg, taxNumber, customerLabel, lines, includeVat, attachedToPackage) {
+        InvoicePrintHelper.buildInvoice(
+            storeName = storeName,
+            merchantName = merchantName,
+            commercialReg = commercialReg,
+            taxNumber = taxNumber,
+            customerLabel = customerLabel,
+            lines = lines,
+            includeVat = includeVat,
+            attachedToPackage = attachedToPackage
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = PremiumGoldDark)
+                Text(
+                    text = if (includeVat) "فاتورة ضريبية (VAT 14%)" else "فاتورة مبيعات",
+                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "$storeName • ${invoice.invoiceNumber}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoBlack
+                )
+                Text(
+                    text = "المستلم: $customerLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (commercialReg.isNotBlank() || taxNumber.isNotBlank()) {
+                    Text(
+                        text = listOfNotNull(
+                            commercialReg.takeIf(String::isNotBlank)?.let { "س.ت: $it" },
+                            taxNumber.takeIf(String::isNotBlank)?.let { "ضريبي: $it" }
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RouteEmeraldDark
+                    )
+                }
+                HorizontalDivider()
+                lines.forEach { line ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${line.name} × ${line.qty}",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatMerchantMoney(line.lineTotalEgp, currencyCode),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("إضافة ضريبة القيمة المضافة 14%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    Switch(checked = includeVat, onCheckedChange = { includeVat = it })
+                }
+                if (includeVat) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("قيمة الضريبة (14%)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatMerchantMoney(invoice.vatAmountEgp, currencyCode), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Surface(
+                    color = PremiumGoldSoft,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("الإجمالي المستحق", fontWeight = FontWeight.ExtraBold)
+                        Text(formatMerchantMoney(invoice.grandTotalEgp, currencyCode), fontWeight = FontWeight.ExtraBold, color = MonoBlack)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = attachedToPackage,
+                        onCheckedChange = { attachedToPackage = it },
+                        colors = CheckboxDefaults.colors(checkedColor = RouteEmerald)
+                    )
+                    Text(
+                        text = "تم إرفاق الفاتورة بقطعة الغيار قبل خروجها من المحل",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { InvoicePrintHelper.printViaAndroidPrintManager(context, invoice, onNotify) },
+                        border = BorderStroke(1.dp, MonoBlack),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("invoice_print_btn")
+                    ) {
+                        Icon(Icons.Rounded.Print, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("طباعة / كاشير", color = MonoBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { InvoicePrintHelper.shareInvoiceReceipt(context, invoice) },
+                        border = BorderStroke(1.dp, PremiumGoldDark),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("invoice_share_btn")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, tint = PremiumGoldDark, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("مشاركة", color = PremiumGoldDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(invoice) },
+                colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = PremiumGold),
+                modifier = Modifier.height(48.dp).testTag("invoice_confirm_btn")
+            ) {
+                Text(confirmButtonLabel, fontWeight = FontWeight.ExtraBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إغلاق") }
+        }
+    )
+}
+

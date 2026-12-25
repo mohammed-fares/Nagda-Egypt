@@ -35,8 +35,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -68,6 +70,7 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.core.configureAppCheck
 import com.example.data.AppEdition
+import com.example.data.ExtendedProfileStore
 import com.example.data.LocalGuestRepository
 import com.example.data.NagdaAiService
 import com.example.data.NagdaRepository
@@ -80,7 +83,15 @@ import com.example.ui.screens.CustomerSosScreen
 import com.example.ui.screens.MerchantPosScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.TechnicianProScreen
+import androidx.compose.ui.text.font.FontWeight
+import com.example.ui.theme.EmergencyRed
+import com.example.ui.theme.MonoBlack
+import com.example.ui.theme.MonoWhite
 import com.example.ui.theme.NagdaEgyptTheme
+import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldSoft
+import com.example.ui.theme.RouteEmerald
+import com.example.ui.theme.RouteEmeraldSoft
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -152,6 +163,9 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
     }
     var verifiedContact by remember {
         mutableStateOf(prefs.getString("verified_contact", "") ?: "")
+    }
+    var verifiedDisplayName by remember {
+        mutableStateOf(prefs.getString("verified_display_name", "") ?: "")
     }
     var selectedEdition by remember {
         mutableStateOf(
@@ -241,20 +255,24 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                             onToggleLanguage = ::toggleLanguage,
                             onToggleCurrency = ::toggleCurrency,
                             onSwitchEdition = ::persistEdition,
-                            userDisplayName = when (selectedEdition) {
-                                AppEdition.TECHNICIAN -> "فني وصنايعي معتمد"
-                                AppEdition.MERCHANT -> "تاجر قطع غيار"
-                                AppEdition.ADMIN -> "م. محمد فارس"
-                                AppEdition.CUSTOMER -> "عميل نجدة مصر"
+                            userDisplayName = verifiedDisplayName.ifBlank {
+                                when (selectedEdition) {
+                                    AppEdition.TECHNICIAN -> "أحمد"
+                                    AppEdition.MERCHANT -> "تاجر قطع غيار"
+                                    AppEdition.ADMIN -> "م. محمد فارس"
+                                    AppEdition.CUSTOMER -> "عميل نجدة مصر"
+                                }
                             },
                             userEmail = verifiedContact,
                             onExitGuest = {
                                 isGuestMode = false
                                 verifiedContact = ""
+                                verifiedDisplayName = ""
                                 prefs.edit()
                                     .putBoolean("guest_mode_enabled", false)
                                     .putBoolean("onboarding_completed", false)
                                     .remove("verified_contact")
+                                    .remove("verified_display_name")
                                     .apply()
                             }
                         )
@@ -263,14 +281,39 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                 else -> {
                     OnboardingFlow(
                         initialEdition = selectedEdition,
-                        onCompleted = { edition, contact ->
-                            persistEdition(edition)
-                            verifiedContact = contact
+                        onCompleted = { identity ->
+                            persistEdition(identity.edition)
+                            verifiedContact = identity.contactLabel
+                            verifiedDisplayName = identity.displayName
+                            val extStore = ExtendedProfileStore(context)
+                            val existing = extStore.load(
+                                edition = identity.edition,
+                                fallbackName = identity.displayName,
+                                fallbackContact = identity.contactLabel,
+                                fallbackDistrict = "مدينة نصر"
+                            )
+                            val isPhone = identity.contactLabel.any(Char::isDigit) && !identity.contactLabel.contains("@")
+                            extStore.save(
+                                edition = identity.edition,
+                                profile = existing.copy(
+                                    fullName = identity.displayName.ifBlank { existing.fullName },
+                                    phone = if (isPhone) identity.contactLabel else existing.phone,
+                                    whatsapp = if (isPhone) identity.contactLabel else existing.whatsapp,
+                                    email = if (!isPhone) identity.contactLabel else existing.email,
+                                    storeName = identity.storeName.ifBlank { existing.storeName },
+                                    commercialReg = identity.commercialReg.ifBlank { existing.commercialReg },
+                                    taxNumber = identity.taxNumber.ifBlank { existing.taxNumber },
+                                    commercialRegFileName = identity.commercialRegFileName.ifBlank { existing.commercialRegFileName },
+                                    commercialRegUri = identity.commercialRegUri.ifBlank { existing.commercialRegUri },
+                                    vatEnabled = identity.vatEnabled
+                                )
+                            )
                             isGuestMode = true
                             prefs.edit()
                                 .putBoolean("onboarding_completed", true)
                                 .putBoolean("guest_mode_enabled", true)
-                                .putString("verified_contact", contact)
+                                .putString("verified_contact", identity.contactLabel)
+                                .putString("verified_display_name", identity.displayName)
                                 .apply()
                         }
                     )
@@ -364,18 +407,31 @@ private fun NagdaMainShell(
                 if (!isExpanded) {
                     Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        val navItemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = if (isDarkMono) MonoBlack else MonoWhite,
+                            selectedTextColor = if (isDarkMono) PremiumGold else MonoBlack,
+                            indicatorColor = if (isDarkMono) PremiumGold else MonoBlack,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
                             tabs.forEachIndexed { index, tab ->
                                 val selected = safeTabIndex == index
                                 val label = if (isEnglish) tab.labelEn else tab.labelAr
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { currentTab = index },
+                                    colors = navItemColors,
                                     icon = {
                                         if (tab.id == "chat" && chatMessages.isNotEmpty()) {
                                             BadgedBox(
                                                 badge = {
-                                                    Badge { Text(chatMessages.size.coerceAtMost(99).toString()) }
+                                                    Badge(containerColor = EmergencyRed, contentColor = MonoWhite) {
+                                                        Text(chatMessages.size.coerceAtMost(99).toString())
+                                                    }
                                                 }
                                             ) {
                                                 Icon(
@@ -390,7 +446,12 @@ private fun NagdaMainShell(
                                             )
                                         }
                                     },
-                                    label = { Text(label) },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                        )
+                                    },
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
                             }
@@ -405,6 +466,13 @@ private fun NagdaMainShell(
                     .padding(innerPadding)
             ) {
                 if (isExpanded) {
+                    val railColors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = if (isDarkMono) MonoBlack else MonoWhite,
+                        selectedTextColor = if (isDarkMono) PremiumGold else MonoBlack,
+                        indicatorColor = if (isDarkMono) PremiumGold else MonoBlack,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         tabs.forEachIndexed { index, tab ->
                             val selected = safeTabIndex == index
@@ -412,11 +480,14 @@ private fun NagdaMainShell(
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { currentTab = index },
+                                colors = railColors,
                                 icon = {
                                     if (tab.id == "chat" && chatMessages.isNotEmpty()) {
                                         BadgedBox(
                                             badge = {
-                                                Badge { Text(chatMessages.size.coerceAtMost(99).toString()) }
+                                                Badge(containerColor = EmergencyRed, contentColor = MonoWhite) {
+                                                    Text(chatMessages.size.coerceAtMost(99).toString())
+                                                }
                                             }
                                         ) {
                                             Icon(
@@ -431,7 +502,12 @@ private fun NagdaMainShell(
                                         )
                                     }
                                 },
-                                label = { Text(label) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                    )
+                                },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }

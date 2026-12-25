@@ -59,6 +59,9 @@ import com.example.ui.theme.MonoNeutralGray
 import com.example.ui.theme.MonoOffWhite
 import com.example.ui.theme.MonoSoftGray
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.RouteEmerald
+import com.example.ui.theme.RouteEmeraldDark
+import com.example.ui.theme.RouteEmeraldSoft
 
 /**
  * Screen 3 — PermissionsScreen (تفعيل صلاحيات التطبيق)
@@ -264,8 +267,9 @@ private fun PermissionToggleCard(
 ) {
     Surface(
         color = MonoWhite,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, if (checked) MonoBlack else MonoBorderLight),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(if (checked) 1.4.dp else 1.dp, if (checked) RouteEmerald else MonoBorderLight),
+        shadowElevation = if (checked) 2.dp else 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -275,12 +279,22 @@ private fun PermissionToggleCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MonoBlack,
-                modifier = Modifier.size(26.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(
+                        color = if (checked) RouteEmeraldSoft else MonoSoftGray,
+                        shape = RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (checked) RouteEmeraldDark else MonoBlack,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -302,10 +316,10 @@ private fun PermissionToggleCard(
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = MonoWhite,
-                    checkedTrackColor = MonoBlack,
+                    checkedTrackColor = RouteEmerald,
                     uncheckedThumbColor = MonoWhite,
                     uncheckedTrackColor = MonoSoftGray,
-                    uncheckedBorderColor = MonoNeutralGray
+                    uncheckedBorderColor = MonoNeutralGray.copy(alpha = 0.6f)
                 ),
                 modifier = Modifier.testTag(testTag)
             )

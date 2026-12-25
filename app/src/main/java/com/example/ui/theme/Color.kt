@@ -1,64 +1,78 @@
 package com.example.ui.theme
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// Nagda Egypt Approved Onboarding & Monochrome Palette
-val MonoBlack = Color(0xFF111111)         // Matte Black primary buttons, logo box & selected cards
-val MonoCharcoal = Color(0xFF1F1F22)      // Elevated Charcoal for gradients & dark surfaces
-val MonoGraphite = Color(0xFF2C2C30)      // Graphite dark border
-val MonoDarkSlate = Color(0xFF3F3F46)     // Dark Slate Gray
-val MonoMidGray = Color(0xFF52525B)       // Mid-Dark Gray
-val MonoNeutralGray = Color(0xFF6B7280)   // Neutral Gray for calm subtitles & footer
-val MonoSilver = Color(0xFFA1A1AA)        // Silver Gray
-val MonoMist = Color(0xFFD4D4D8)          // Light Mist Gray
-val MonoBorderLight = Color(0xFFE0E0E0)   // Exact crisp light gray card border (#E0E0E0)
-val MonoSoftGray = Color(0xFFF1F2F4)      // Soft Gray surface variant / input fill
-val MonoOffWhite = Color(0xFFF8F9FA)      // Exact calm light gray screen background (#F8F9FA)
-val MonoWhite = Color(0xFFFFFFFF)         // Pure White card background
+// Nagda Egypt Unified Signature Palette (Extracted from Approved Visual References)
+// Core Obsidian & Neutral Surfaces
+val MonoBlack = Color(0xFF111111)           // Matte Obsidian primary surface, logo & primary CTAs
+val MonoObsidianDeep = Color(0xFF0D0E11)    // Deep Obsidian dark-mode background
+val MonoObsidianWarm = Color(0xFF242016)    // Warm Obsidian-Gold card highlight end
+val MonoCharcoal = Color(0xFF1B1C20)        // Elevated Charcoal for luxury dark cards
+val MonoGraphite = Color(0xFF2A2E37)        // Graphite dark-mode hairline border
+val MonoDarkSlate = Color(0xFF3F3F46)       // Dark Slate Gray
+val MonoMidGray = Color(0xFF52525B)         // Mid-Dark Gray
+val MonoNeutralGray = Color(0xFF6B7280)     // Neutral Gray for calm subtitles & captions
+val MonoSilver = Color(0xFFA1A1AA)          // Silver Gray
+val MonoMist = Color(0xFFD4D4D8)            // Light Mist Gray
+val MonoBorderLight = Color(0xFFE5E7EB)     // Crisp hairline card border (#E5E7EB)
+val MonoSoftGray = Color(0xFFF1F3F6)        // Soft cool-neutral input / chip fill
+val MonoOffWhite = Color(0xFFF6F7F9)        // Calm off-white floating-card canvas (#F6F7F9)
+val MonoWhite = Color(0xFFFFFFFF)           // Pure White card surface
 
-// Dedicated Emergency SOS & Reference Redesign Accents
-val EmergencyRed = Color(0xFFE53935)
-val EmergencyRedSoft = Color(0xFFFDECEC)
-val EmergencyRedDark = Color(0xFF9E1C1C)
-val RouteEmerald = Color(0xFF10B981)
-val RouteEmeraldDark = Color(0xFF047857)
-val RouteEmeraldSoft = Color(0xFFECFDF5)
-val PremiumGold = Color(0xFFC9A24A)
-val PremiumGoldSoft = Color(0xFFFBF6E8)
-val PremiumGoldDark = Color(0xFF8E6D24)
-val WhatsAppGreen = Color(0xFF25D366)
+// Signature Accent Colors from Reference Attachments
+val EmergencyRed = Color(0xFFE53935)        // SOS Emergency Crimson
+val EmergencyRedDeep = Color(0xFFDC2626)    // Deep SOS button core
+val EmergencyRedSoft = Color(0xFFFEF2F2)    // Soft crimson tint container
+val EmergencyRedDark = Color(0xFFB91C1C)    // High-contrast crimson text
+
+val RouteEmerald = Color(0xFF10B981)        // Active route, online toggle, accept CTA & escrow
+val RouteEmeraldDeep = Color(0xFF059669)    // Deeper emerald for gradients
+val RouteEmeraldDark = Color(0xFF047857)    // High-contrast emerald text
+val RouteEmeraldSoft = Color(0xFFECFDF5)    // Soft emerald tint container
+
+val PremiumGold = Color(0xFFC9A24A)         // Signature Brushed Metallic Gold
+val PremiumGoldBright = Color(0xFFD4AF37)   // Luminous Gold for balances, stars & borders
+val PremiumGoldSheen = Color(0xFFE6C87A)    // Light specular highlight for gold buttons
+val PremiumGoldSoft = Color(0xFFFBF5E6)     // Warm champagne-gold tint container
+val PremiumGoldBorder = Color(0xFFE6CFA0)   // Subtle gold border on light cards
+val PremiumGoldDark = Color(0xFF8A6A1E)     // High-contrast gold ink on light backgrounds
+
+val AccentBlue = Color(0xFF2563EB)          // Clean telemetry / maps accent blue
+val AccentBlueSoft = Color(0xFFEFF6FF)      // Soft blue info container
+val WhatsAppGreen = Color(0xFF25D366)       // WhatsApp channel brand icon
 
 // Stylized Cairo Map Surface Tokens
-val MapBgLight = Color(0xFFF1F3F5)
-val MapWaterLight = Color(0xFFC8E0F4)
-val MapParkLight = Color(0xFFDCEEE2)
+val MapBgLight = Color(0xFFEEF1F4)
+val MapWaterLight = Color(0xFFC6DFF6)
+val MapParkLight = Color(0xFFD8EFE1)
 val MapRoadLight = Color(0xFFFFFFFF)
-val MapBgDark = Color(0xFF141518)
-val MapWaterDark = Color(0xFF1B2B3A)
-val MapParkDark = Color(0xFF18261E)
-val MapRoadDark = Color(0xFF23252B)
+val MapBgDark = Color(0xFF121418)
+val MapWaterDark = Color(0xFF19293A)
+val MapParkDark = Color(0xFF16271D)
+val MapRoadDark = Color(0xFF242832)
 
-// Semantic Aliases
+// Semantic Aliases (Upgraded to Full Reference Palette)
 val NagdaNavy = MonoBlack
-val NagdaNavyLight = MonoGraphite
-val NagdaNavyDark = Color(0xFF000000)
+val NagdaNavyLight = MonoCharcoal
+val NagdaNavyDark = MonoObsidianDeep
 val NagdaNavyContainer = MonoSoftGray
 
-val RescueAmber = MonoCharcoal
-val RescueAmberLight = MonoMist
-val RescueAmberDark = MonoBlack
-val RescueAmberContainer = Color(0xFFECECEE)
+val RescueAmber = PremiumGold
+val RescueAmberLight = PremiumGoldBright
+val RescueAmberDark = PremiumGoldDark
+val RescueAmberContainer = PremiumGoldSoft
 
-val OasisEmerald = MonoDarkSlate
-val OasisEmeraldContainer = Color(0xFFEAEAEF)
+val OasisEmerald = RouteEmerald
+val OasisEmeraldContainer = RouteEmeraldSoft
 
 val IncidentCrimson = EmergencyRed
-val IncidentCrimsonContainer = Color(0xFFFDECEC)
+val IncidentCrimsonContainer = EmergencyRedSoft
 
-val TransitBlue = MonoMidGray
-val TransitBlueContainer = MonoSoftGray
+val TransitBlue = AccentBlue
+val TransitBlueContainer = AccentBlueSoft
 
-// Light Monochrome Surfaces (Default)
+// Light Mode Surfaces (Default — Floating Cards Aesthetic)
 val LightBackground = MonoOffWhite
 val LightSurface = MonoWhite
 val LightSurfaceVariant = MonoSoftGray
@@ -66,10 +80,41 @@ val LightOutline = MonoBorderLight
 val LightTextPrimary = MonoBlack
 val LightTextSecondary = MonoNeutralGray
 
-// Dark Monochrome Surfaces
-val DarkBackground = Color(0xFF0A0A0A)
-val DarkSurface = Color(0xFF141416)
-val DarkSurfaceVariant = Color(0xFF202024)
+// Dark Mode Surfaces (True Obsidian Aesthetic)
+val DarkBackground = MonoObsidianDeep
+val DarkSurface = Color(0xFF15171C)
+val DarkSurfaceVariant = Color(0xFF1D2027)
 val DarkOutline = MonoGraphite
-val DarkTextPrimary = MonoWhite
+val DarkTextPrimary = Color(0xFFF5F6F8)
 val DarkTextSecondary = MonoSilver
+
+// Reusable Signature Gradient Brushes (Matches Reference Attachments)
+object NagdaGradients {
+    val ObsidianGoldCard: Brush = Brush.linearGradient(
+        colors = listOf(Color(0xFF101114), Color(0xFF1B1B1D), MonoObsidianWarm)
+    )
+
+    val ObsidianSurface: Brush = Brush.verticalGradient(
+        colors = listOf(Color(0xFF16171A), MonoBlack)
+    )
+
+    val MetallicGoldButton: Brush = Brush.horizontalGradient(
+        colors = listOf(PremiumGold, PremiumGoldSheen, PremiumGoldBright)
+    )
+
+    val EmeraldAction: Brush = Brush.horizontalGradient(
+        colors = listOf(RouteEmeraldDeep, RouteEmerald)
+    )
+
+    val CrimsonSos: Brush = Brush.radialGradient(
+        colors = listOf(Color(0xFFEF5350), EmergencyRed, EmergencyRedDark)
+    )
+
+    val HeroOverlay: Brush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xEB0E1014),
+            Color(0xAD111114),
+            Color(0x33111114)
+        )
+    )
+}

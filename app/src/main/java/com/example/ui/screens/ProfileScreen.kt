@@ -94,6 +94,13 @@ import com.example.ui.components.IncomingStickerCallModal
 import com.example.ui.components.PublicCarContactScreen
 import com.example.ui.components.ReferralRewardsCard
 import com.example.ui.components.UniversalPaymentMethodsCard
+import com.example.ui.theme.EmergencyRed
+import com.example.ui.theme.MonoBlack
+import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
+import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldBright
+import com.example.ui.theme.RouteEmerald
 
 private val CONTACT_METHODS = listOf("واتساب", "مكالمة", "SMS", "بريد إلكتروني")
 private val CUSTOMER_PAYMENT_METHODS = listOf("كاش", "إنستاباي", "فودافون كاش", "بطاقة بنكية")
@@ -211,14 +218,17 @@ fun ProfileScreen(
         // Profile Header Card
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MonoBlack),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.3.dp, PremiumGold.copy(alpha = 0.7f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(18.dp)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .background(NagdaGradients.ObsidianGoldCard)
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -231,42 +241,55 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = when (edition) {
-                                        AppEdition.CUSTOMER -> Icons.Rounded.Person
-                                        AppEdition.TECHNICIAN -> Icons.Rounded.Build
-                                        AppEdition.MERCHANT -> Icons.Rounded.Storefront
-                                        AppEdition.ADMIN -> Icons.Rounded.AdminPanelSettings
-                                    },
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                            Box(modifier = Modifier.size(54.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(CircleShape)
+                                        .background(PremiumGold.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when (edition) {
+                                            AppEdition.CUSTOMER -> Icons.Rounded.Person
+                                            AppEdition.TECHNICIAN -> Icons.Rounded.Build
+                                            AppEdition.MERCHANT -> Icons.Rounded.Storefront
+                                            AppEdition.ADMIN -> Icons.Rounded.AdminPanelSettings
+                                        },
+                                        contentDescription = null,
+                                        tint = PremiumGoldBright,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                if (!isGuestMode) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = "موثّق",
+                                        tint = RouteEmerald,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .align(Alignment.BottomEnd)
+                                    )
+                                }
                             }
                             Column {
                                 Text(
                                     text = draft.fullName.ifBlank { userDisplayName },
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = MonoWhite,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
                                     text = "${edition.titleAr} • ${if (isGuestMode) "محلي على الجهاز" else "سحابي موثّق"}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                                    color = PremiumGoldBright
                                 )
                             }
                         }
                         OutlinedButton(
                             onClick = onSignOut,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, EmergencyRed.copy(alpha = 0.78f)),
+                            shape = RoundedCornerShape(50.dp),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("sign_out_button")
@@ -274,19 +297,19 @@ fun ProfileScreen(
                             Icon(
                                 Icons.AutoMirrored.Rounded.Logout,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
+                                tint = EmergencyRed,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("خروج", color = MaterialTheme.colorScheme.onPrimary)
+                            Text("خروج", color = MonoWhite, fontWeight = FontWeight.Bold)
                         }
                     }
                     if (isGuestMode) {
                         Button(
                             onClick = onLinkGoogle,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.onPrimary,
-                                contentColor = MaterialTheme.colorScheme.primary
+                                containerColor = PremiumGold,
+                                contentColor = MonoBlack
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -294,7 +317,7 @@ fun ProfileScreen(
                                 .height(48.dp)
                                 .testTag("link_google_button")
                         ) {
-                            Text("ربط بحساب Google للمزامنة السحابية", fontWeight = FontWeight.Bold)
+                            Text("ربط بحساب Google للمزامنة السحابية", fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }

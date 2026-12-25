@@ -139,6 +139,7 @@ import com.example.ui.theme.IncidentCrimson
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoCharcoal
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.NagdaNavy
 import com.example.ui.theme.OasisEmerald
 import com.example.ui.theme.PremiumGold
@@ -487,15 +488,7 @@ fun CustomerSosScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    NagdaNavy.copy(alpha = 0.90f),
-                                    NagdaNavy.copy(alpha = 0.62f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
+                        .background(NagdaGradients.HeroOverlay)
                 )
                 Column(
                     modifier = Modifier
@@ -504,19 +497,19 @@ fun CustomerSosScreen(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill("اطمئن • نحن معك", OasisEmerald, Color.White)
+                        StatusPill("اطمئن • نحن معك", RouteEmerald, Color.White)
                         StatusPill("القاهرة الكبرى", Color.White.copy(alpha = 0.22f), Color.White)
                     }
                     Column {
                         Text(
-                            text = "سلامتك أولاً — نجدة إيجيبت جنبك",
+                            text = "سلامتك أولاً — نجدة مصر جنبك",
                             style = MaterialTheme.typography.headlineSmall,
                             color = Color.White,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = RescueAmber, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = PremiumGold, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = activeVehicleLabel,
@@ -529,20 +522,38 @@ fun CustomerSosScreen(
             }
         }
 
-        // Quick External Car Sticker Scanner Entry (Image 1)
+        // Quick External Car Sticker Scanner Entry (Image 2 Floating Card)
         item {
-            OutlinedButton(
-                onClick = { showPublicScanner = true },
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 1.dp,
+                onClick = { showPublicScanner = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("scan_public_sticker_button")
             ) {
-                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("مسح استيكر سيارة (تواصل سريع)", fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "مسح استيكر سيارة (تواصل سريع)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
 

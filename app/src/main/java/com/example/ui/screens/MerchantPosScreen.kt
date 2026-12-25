@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.InvoiceLineItem
 import com.example.data.AiCatalogStore
 import com.example.data.AppEdition
 import com.example.data.ExtendedProfileStore
@@ -66,6 +69,7 @@ import com.example.data.PartBroadcastRequest
 import com.example.ui.components.MerchantAiVaultTabContent
 import com.example.ui.components.MerchantPosTabContent
 import com.example.ui.components.MerchantWalletTabContent
+import com.example.ui.components.VatInvoicePreviewDialog
 import com.example.ui.components.formatMerchantMoney
 import com.example.ui.theme.EmergencyRed
 import com.example.ui.theme.MonoBlack
@@ -87,7 +91,12 @@ fun MerchantPosScreen(
     val context = LocalContext.current
     val catalogStore = remember(context) { AiCatalogStore(context) }
     val merchantBalance by catalogStore.merchantBalanceEgp.collectAsStateWithLifecycle()
-    val merchantExt = remember(context) {
+    var activeTab by remember { mutableIntStateOf(0) } // 0=الطلبات, 1=POS, 2=المخزن الذكي AI, 3=محفظتي
+    var orderFilter by remember { mutableStateOf("PENDING") } // PENDING / QUOTED / COMPLETED
+    var invoicedOrderIds by remember { mutableStateOf(setOf<String>()) }
+    var invoiceTargetOrder by remember { mutableStateOf<PartBroadcastRequest?>(null) }
+
+    val merchantExt = remember(context, activeTab, invoiceTargetOrder) {
         ExtendedProfileStore(context).load(
             edition = AppEdition.MERCHANT,
             fallbackName = "مركز النيل لقطع الغيار",
@@ -95,9 +104,6 @@ fun MerchantPosScreen(
             fallbackDistrict = "مدينة نصر"
         )
     }
-
-    var activeTab by remember { mutableIntStateOf(0) } // 0=الطلبات, 1=POS, 2=المخزن الذكي AI, 3=محفظتي
-    var orderFilter by remember { mutableStateOf("PENDING") } // PENDING / QUOTED / COMPLETED
 
     val requests = remember {
         mutableStateListOf(
@@ -425,6 +431,7 @@ fun MerchantPosScreen(
                                             Text("غير متوفر بالمخزن", color = EmergencyRed, fontWeight = FontWeight.Bold)
                                         }
                                     } else if (req.status == "QUOTED") {
+                                        val isInvoiced = req.id in invoicedOrderIds
                                         Surface(
                                             color = RouteEmeraldSoft,
                                             shape = RoundedCornerShape(10.dp),
@@ -438,6 +445,52 @@ fun MerchantPosScreen(
                                                 modifier = Modifier.padding(10.dp)
                                             )
                                         }
+                                        if (isInvoiced) {
+                                            Surface(
+                                                color = RouteEmeraldSoft,
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, RouteEmerald),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = RouteEmeraldDark, modifier = Modifier.size(16.dp))
+                                                    Text(
+                                                        text = "تم إرفاق الفاتورة بالقطعة ✓",
+                                                        color = RouteEmeraldDark,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Button(
+                                            onClick = { invoiceTargetOrder = req },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isInvoiced) MonoBlack else PremiumGold,
+                                                contentColor = if (isInvoiced) PremiumGold else MonoBlack
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("merchant_issue_invoice_${req.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isInvoiced) Icons.Rounded.Print else Icons.Rounded.ReceiptLong,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isInvoiced) "إعادة طباعة الفاتورة الضريبية" else "إصدار وطباعة فاتورة ضريبية (لإرفاقها بالقطعة)",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -446,5 +499,33 @@ fun MerchantPosScreen(
                 }
             }
         }
+    }
+
+    invoiceTargetOrder?.let { order ->
+        VatInvoicePreviewDialog(
+            storeName = merchantExt.storeName.ifBlank { "مركز النيل لقطع الغيار" },
+            merchantName = merchantExt.fullName.ifBlank { "التاجر المعتمد" },
+            commercialReg = merchantExt.commercialReg,
+            taxNumber = merchantExt.taxNumber,
+            customerLabel = "${order.workshopName} — ${order.carModel}",
+            lines = listOf(
+                InvoiceLineItem(
+                    name = order.partName,
+                    oemCode = order.oemCode,
+                    qty = 1,
+                    unitPriceEgp = order.quotedPriceEgp ?: 0
+                )
+            ),
+            defaultIncludeVat = merchantExt.vatEnabled,
+            currencyCode = currencyCode,
+            confirmButtonLabel = "تأكيد إرفاق الفاتورة بالقطعة",
+            onDismiss = { invoiceTargetOrder = null },
+            onConfirm = { invoice ->
+                invoicedOrderIds = invoicedOrderIds + order.id
+                invoiceTargetOrder = null
+                onNotify("تم اعتماد الفاتورة ${invoice.invoiceNumber} وإرفاقها بقطعة الغيار قبل خروجها ✓")
+            },
+            onNotify = onNotify
+        )
     }
 }

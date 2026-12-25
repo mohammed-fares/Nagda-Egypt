@@ -82,7 +82,9 @@ import com.example.data.ReferralRewardType
 import com.example.ui.theme.EmergencyRed
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldBright
 import com.example.ui.theme.PremiumGoldSoft
 import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldSoft
@@ -142,14 +144,18 @@ fun ReferralRewardsCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MonoBlack),
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, PremiumGold),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.3.dp, PremiumGold),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("referral_rewards_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NagdaGradients.ObsidianGoldCard)
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -207,6 +213,7 @@ fun ReferralRewardsCard(
             Surface(
                 color = MonoWhite.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, PremiumGold.copy(alpha = 0.4f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(

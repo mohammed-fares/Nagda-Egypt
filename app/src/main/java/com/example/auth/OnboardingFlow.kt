@@ -7,6 +7,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.data.AppEdition
 
+data class OnboardingIdentity(
+    val edition: AppEdition,
+    val contactLabel: String,
+    val displayName: String,
+    val storeName: String = "",
+    val commercialReg: String = "",
+    val taxNumber: String = "",
+    val commercialRegFileName: String = "",
+    val commercialRegUri: String = "",
+    val vatEnabled: Boolean = true
+)
+
 private enum class OnboardingStep {
     ROLE_SELECTION,
     AUTH_OTP,
@@ -16,17 +28,25 @@ private enum class OnboardingStep {
 /**
  * Coordinates the approved 3-screen Nagda Egypt Onboarding & Auth Flow:
  * 1. RoleSelectionScreen (Customer / Technician / Merchant)
- * 2. AuthOtpScreen (Mobile/Email + OTP delivery channel + 6-digit OTP verification)
+ * 2. AuthOtpScreen (Role-specific Name / Store / Optional Commercial Reg + Mobile/Email + OTP)
  * 3. PermissionsScreen (Real Android GPS, Notifications & Camera runtime switches)
  */
 @Composable
 fun OnboardingFlow(
     initialEdition: AppEdition,
-    onCompleted: (edition: AppEdition, contactLabel: String) -> Unit
+    onCompleted: (identity: OnboardingIdentity) -> Unit
 ) {
     var step by remember { mutableStateOf(OnboardingStep.ROLE_SELECTION) }
     var chosenEdition by remember(initialEdition) { mutableStateOf(initialEdition) }
-    var verifiedContact by remember { mutableStateOf("") }
+    var pendingIdentity by remember {
+        mutableStateOf(
+            OnboardingIdentity(
+                edition = initialEdition,
+                contactLabel = "",
+                displayName = ""
+            )
+        )
+    }
 
     when (step) {
         OnboardingStep.ROLE_SELECTION -> RoleSelectionScreen(
@@ -38,15 +58,15 @@ fun OnboardingFlow(
         OnboardingStep.AUTH_OTP -> AuthOtpScreen(
             selectedEdition = chosenEdition,
             onBack = { step = OnboardingStep.ROLE_SELECTION },
-            onOtpVerified = { contact ->
-                verifiedContact = contact
+            onOtpVerified = { identity ->
+                pendingIdentity = identity
                 step = OnboardingStep.PERMISSIONS
             }
         )
         OnboardingStep.PERMISSIONS -> PermissionsScreen(
             onBack = { step = OnboardingStep.AUTH_OTP },
             onFinishOnboarding = {
-                onCompleted(chosenEdition, verifiedContact)
+                onCompleted(pendingIdentity.copy(edition = chosenEdition))
             }
         )
     }

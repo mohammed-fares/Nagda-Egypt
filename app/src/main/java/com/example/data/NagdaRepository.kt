@@ -529,6 +529,174 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         }
     }
 
+    // --- Shared Real-Time Collections (Blueprint & Web Dashboard Sync) ---
+
+    // 1. الإطلاق الفوري لزر الإنذار (SOS) فور اكتمال الـ 3 ثوانٍ -> يظهر لحظياً في لوحة التحكم
+    suspend fun triggerImmediateSosAlarm(
+        customerUid: String,
+        customerName: String,
+        customerPhone: String,
+        brandModel: String,
+        plateNumber: String,
+        lat: Double,
+        lng: Double,
+        address: String
+    ): Result<String> {
+        var docPath = "sos_tickets"
+        return try {
+            val uid = requireUserId()
+            val safeOwnerUid = customerUid.ifBlank { uid }
+            val docRef = db.collection("sos_tickets").document()
+            docPath = docRef.path
+            val otp = AntiFraudUtils.generateArrivalOtp()
+
+            val payload = hashMapOf<String, Any>(
+                "ticketId" to docRef.id,
+                "ownerUid" to safeOwnerUid,
+                "status" to "EMERGENCY_TRIGGERED",
+                "customer" to mapOf(
+                    "uid" to safeOwnerUid,
+                    "name" to customerName.trim().ifBlank { "عميل نجدة مصر" }.take(80),
+                    "phone" to customerPhone.trim().take(30)
+                ),
+                "vehicle" to mapOf(
+                    "brandModel" to brandModel.trim().ifBlank { "سيارة خاصة" }.take(120),
+                    "plateNumber" to plateNumber.trim().ifBlank { "غير محدد" }.take(30)
+                ),
+                "location" to mapOf(
+                    "lat" to lat.coerceIn(-90.0, 90.0),
+                    "lng" to lng.coerceIn(-180.0, 180.0),
+                    "address" to address.trim().ifBlank { "القاهرة الكبرى" }.take(200)
+                ),
+                "finance" to mapOf(
+                    "depositAmount" to 150L,
+                    "depositStatus" to "LOCKED",
+                    "arrivalOtp" to otp
+                ),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 2. إرسال التشخيص الكامل وبدء البحث عن فني
+    suspend fun submitDiagnosisAndDispatch(
+        ticketId: String,
+        category: String,
+        quickTags: List<String>,
+        audioUrl: String?,
+        photoUrl: String?,
+        aiSummary: String
+    ): Result<Unit> {
+        var docPath = "sos_tickets/$ticketId"
+        return try {
+            requireUserId()
+            val docRef = db.collection("sos_tickets").document(ticketId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to "SEARCHING_TECH",
+                    "diagnosis" to mapOf(
+                        "category" to category.trim().take(60),
+                        "quickTags" to quickTags.take(15).map { it.take(40) },
+                        "audioUrl" to (audioUrl ?: "").take(500),
+                        "photoUrl" to (photoUrl ?: "").take(500),
+                        "aiSummary" to aiSummary.trim().take(1500)
+                    ),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 3. الاستماع اللحظي للإعدادات الديناميكية من لوحة التحكم
+    fun observeGlobalSettings(): Flow<Map<String, Any>> = flow {
+        val uid = requireUserId()
+        val path = "system_settings/global_config"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) snapshot.data ?: emptyMap() else emptyMap()
+                }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    // 4. تأكيد وصول الفني عبر مسح QR أو إدخال OTP -> يفك العربون بأمان عبر Cloud Function
+    suspend fun verifyArrivalAndReleaseDeposit(
+        ticketId: String,
+        enteredOtp: String
+    ): Result<Boolean> {
+        var docPath = "sos_tickets/$ticketId"
+        return try {
+            requireUserId()
+            val docRef = db.collection("sos_tickets").document(ticketId)
+            docPath = docRef.path
+            val snap = docRef.get().await()
+            val finance = snap.get("finance") as? Map<*, *>
+            val correctOtp = finance?.get("arrivalOtp") as? String
+
+            if (correctOtp != null && correctOtp == enteredOtp.trim()) {
+                docRef.update(
+                    mapOf(
+                        "status" to "ARRIVED",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(true)
+            } else {
+                Result.success(false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 5. رفع ملف قائمة أسعار التاجر لتحليله بالذكاء الاصطناعي
+    suspend fun uploadMerchantCatalogForAi(
+        merchantId: String,
+        rawTextContent: String,
+        fileType: String
+    ): Result<Unit> {
+        var docPath = "merchant_uploads"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("merchant_uploads").document()
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "merchantId" to merchantId.ifBlank { uid },
+                    "rawTextContent" to rawTextContent.trim().take(50_000),
+                    "fileType" to fileType.trim().ifBlank { "text/plain" }.take(40),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     companion object {
         val partnerWorkshops = listOf(
             PartnerWorkshop("مركز النصر الحديث للصيانة", "مدينة نصر", "فحص كمبيوتر • كهرباء • تكييف • عفشة", "4.9", "9 ص - 11 م"),

@@ -120,6 +120,52 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "amountEgp", "txType", "referenceId", "createdAt"]
+    },
+    "SosTicket": {
+      "title": "SosTicket",
+      "description": "Shared real-time SOS emergency alarm and dispatch ticket synced with the web operations dashboard.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["EMERGENCY_TRIGGERED", "SEARCHING_TECH", "ASSIGNED", "ARRIVED", "COMPLETED", "CANCELLED"] },
+        "customer": { "type": "object" },
+        "vehicle": { "type": "object" },
+        "location": { "type": "object" },
+        "finance": { "type": "object" },
+        "diagnosis": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "ownerUid", "status", "customer", "vehicle", "location", "finance", "createdAt", "updatedAt"]
+    },
+    "GlobalConfig": {
+      "title": "GlobalConfig",
+      "description": "Dynamic system configuration published by the operations dashboard (SLA window, referral rewards, 50m geo-lock).",
+      "type": "object",
+      "properties": {
+        "responseWindowSeconds": { "type": "integer" },
+        "autoReassignEnabled": { "type": "boolean" },
+        "geoLock50mEnabled": { "type": "boolean" },
+        "referralRewardEnabled": { "type": "boolean" },
+        "referralRewardAmountEgp": { "type": "integer" },
+        "referralGiftLabel": { "type": "string" },
+        "aiMarketingAutoPilotEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["responseWindowSeconds", "autoReassignEnabled", "geoLock50mEnabled"]
+    },
+    "MerchantUpload": {
+      "title": "MerchantUpload",
+      "description": "Raw merchant price-list or catalog upload queued for AI parsing and product image enrichment.",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string" },
+        "rawTextContent": { "type": "string" },
+        "fileType": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["merchantId", "rawTextContent", "fileType", "createdAt"]
     }
   },
   "firestore": {
@@ -146,6 +192,18 @@
     "/users/{userId}/walletTransactions/{txId}": {
       "schema": { "$ref": "WalletTransaction" },
       "description": "Immutable EGP escrow and wallet ledger."
+    },
+    "/sos_tickets/{ticketId}": {
+      "schema": { "$ref": "SosTicket" },
+      "description": "Immediate emergency SOS alarm and dispatch tickets synced with the operations dashboard."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "GlobalConfig" },
+      "description": "Global dynamic configuration document (system_settings/global_config)."
+    },
+    "/merchant_uploads/{uploadId}": {
+      "schema": { "$ref": "MerchantUpload" },
+      "description": "Merchant catalog uploads queued for AI indexing."
     }
   }
 }

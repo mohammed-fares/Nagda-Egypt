@@ -8,27 +8,28 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val MonoLightScheme = lightColorScheme(
+private val NagdaLightScheme = lightColorScheme(
     primary = MonoBlack,
     onPrimary = MonoWhite,
     primaryContainer = MonoSoftGray,
     onPrimaryContainer = MonoBlack,
-    secondary = MonoDarkSlate,
+    secondary = RouteEmerald,
     onSecondary = MonoWhite,
-    secondaryContainer = ColorTokens.LightPillBg,
-    onSecondaryContainer = MonoBlack,
-    tertiary = MonoMidGray,
-    onTertiary = MonoWhite,
-    tertiaryContainer = MonoSoftGray,
-    onTertiaryContainer = MonoCharcoal,
-    error = MonoBlack,
+    secondaryContainer = RouteEmeraldSoft,
+    onSecondaryContainer = RouteEmeraldDark,
+    tertiary = PremiumGold,
+    onTertiary = MonoBlack,
+    tertiaryContainer = PremiumGoldSoft,
+    onTertiaryContainer = PremiumGoldDark,
+    error = EmergencyRed,
     onError = MonoWhite,
-    errorContainer = ColorTokens.LightAlertBg,
-    onErrorContainer = MonoBlack,
+    errorContainer = EmergencyRedSoft,
+    onErrorContainer = EmergencyRedDark,
     background = LightBackground,
     onBackground = LightTextPrimary,
     surface = LightSurface,
@@ -39,38 +40,32 @@ private val MonoLightScheme = lightColorScheme(
     outlineVariant = LightOutline
 )
 
-private val MonoDarkScheme = darkColorScheme(
-    primary = MonoWhite,
-    onPrimary = MonoBlack,
-    primaryContainer = MonoGraphite,
-    onPrimaryContainer = MonoWhite,
-    secondary = MonoSilver,
-    onSecondary = MonoBlack,
-    secondaryContainer = MonoCharcoal,
-    onSecondaryContainer = MonoWhite,
-    tertiary = MonoMist,
-    onTertiary = MonoBlack,
-    tertiaryContainer = MonoGraphite,
-    onTertiaryContainer = MonoWhite,
-    error = MonoWhite,
-    onError = MonoBlack,
-    errorContainer = ColorTokens.DarkAlertBg,
-    onErrorContainer = MonoWhite,
+private val NagdaDarkScheme = darkColorScheme(
+    primary = PremiumGoldBright,
+    onPrimary = MonoObsidianDeep,
+    primaryContainer = Color(0xFF282317),
+    onPrimaryContainer = PremiumGoldSheen,
+    secondary = Color(0xFF34D399),
+    onSecondary = Color(0xFF052E1E),
+    secondaryContainer = Color(0xFF0B2A20),
+    onSecondaryContainer = Color(0xFF6EE7B7),
+    tertiary = PremiumGoldSheen,
+    onTertiary = MonoObsidianDeep,
+    tertiaryContainer = Color(0xFF2B2619),
+    onTertiaryContainer = PremiumGoldSoft,
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A),
+    errorContainer = Color(0xFF331414),
+    onErrorContainer = Color(0xFFFECACA),
     background = DarkBackground,
     onBackground = DarkTextPrimary,
     surface = DarkSurface,
     onSurface = DarkTextPrimary,
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkTextSecondary,
-    outline = MonoDarkSlate,
+    outline = Color(0xFF3A3F4A),
     outlineVariant = DarkOutline
 )
-
-private object ColorTokens {
-    val LightPillBg = androidx.compose.ui.graphics.Color(0xFFEAEAEF)
-    val LightAlertBg = androidx.compose.ui.graphics.Color(0xFFE4E4E8)
-    val DarkAlertBg = androidx.compose.ui.graphics.Color(0xFF2B2B30)
-}
 
 val NagdaShapes = Shapes(
     small = RoundedCornerShape(10.dp),
@@ -85,7 +80,7 @@ fun NagdaEgyptTheme(
     isEnglish: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) MonoDarkScheme else MonoLightScheme
+    val colorScheme = if (darkTheme) NagdaDarkScheme else NagdaLightScheme
     val layoutDirection = if (isEnglish) LayoutDirection.Ltr else LayoutDirection.Rtl
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         MaterialTheme(

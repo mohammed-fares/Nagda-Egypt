@@ -369,3 +369,136 @@ test("Chat messages and wallet ledger are immutable, marketing campaigns work", 
     })
   );
 });
+
+test("Shared sos_tickets enforce owner access, OTP immutability, and diagnosis update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+  const ticketRef = aliceDb.collection("sos_tickets").doc("SOS-901");
+
+  await assertSucceeds(
+    ticketRef.set({
+      ticketId: "SOS-901",
+      ownerUid: ALICE_UID,
+      status: "EMERGENCY_TRIGGERED",
+      customer: {
+        uid: ALICE_UID,
+        name: "محمد فارس",
+        phone: "01012345678",
+      },
+      vehicle: {
+        brandModel: "Hyundai Elantra 2022",
+        plateNumber: "أ ب ج 1234",
+      },
+      location: {
+        lat: 30.0444,
+        lng: 31.2357,
+        address: "محور صفط اللبن",
+      },
+      finance: {
+        depositAmount: 150,
+        depositStatus: "LOCKED",
+        arrivalOtp: "4829",
+      },
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-user read & write denied
+  await assertFails(bobDb.collection("sos_tickets").doc("SOS-901").get());
+  await assertFails(
+    bobDb.collection("sos_tickets").doc("SOS-901").update({
+      status: "CANCELLED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Diagnosis update allowed
+  await assertSucceeds(
+    ticketRef.update({
+      status: "SEARCHING_TECH",
+      diagnosis: {
+        category: "ميكانيكا",
+        quickTags: ["المحرك لا يدور"],
+        audioUrl: "",
+        photoUrl: "",
+        aiSummary: "احتمال ضعف بطارية أو مشكلة بالمارش",
+      },
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Arrival OTP tampering rejected
+  await assertFails(
+    ticketRef.update({
+      finance: {
+        depositAmount: 150,
+        depositStatus: "RELEASED",
+        arrivalOtp: "0000",
+      },
+      status: "ARRIVED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Valid arrival release allowed
+  await assertSucceeds(
+    ticketRef.update({
+      status: "ARRIVED",
+      finance: {
+        depositAmount: 150,
+        depositStatus: "RELEASED",
+        arrivalOtp: "4829",
+      },
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("system_settings/global_config is read-only for signed-in users and denied for writes", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("system_settings").doc("global_config").set({
+      techResponseTimeoutSec: 45,
+      referralRewardEgp: 50,
+      autoPilotEnabled: true,
+    });
+  });
+
+  await assertFails(unauthDb.collection("system_settings").doc("global_config").get());
+  await assertSucceeds(aliceDb.collection("system_settings").doc("global_config").get());
+  await assertFails(aliceDb.collection("system_settings").get());
+  await assertFails(
+    aliceDb.collection("system_settings").doc("global_config").update({
+      referralRewardEgp: 99999,
+    })
+  );
+});
+
+test("merchant_uploads allow owner create and delete, deny updates and cross-user access", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 3000);
+  const uploadRef = aliceDb.collection("merchant_uploads").doc("upl_1");
+
+  await assertSucceeds(
+    uploadRef.set({
+      merchantId: ALICE_UID,
+      rawTextContent: "تيل فرامل أمامي هيونداي إلنترا - 650 ج.م",
+      fileType: "text/csv",
+      createdAt: now,
+    })
+  );
+
+  await assertFails(bobDb.collection("merchant_uploads").doc("upl_1").get());
+  await assertFails(
+    uploadRef.update({
+      rawTextContent: "tampered",
+    })
+  );
+  await assertSucceeds(uploadRef.delete());
+});
+

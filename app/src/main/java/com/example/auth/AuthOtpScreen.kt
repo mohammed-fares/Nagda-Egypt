@@ -1,6 +1,9 @@
 package com.example.auth
 
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,18 +31,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +82,13 @@ import com.example.ui.theme.MonoNeutralGray
 import com.example.ui.theme.MonoOffWhite
 import com.example.ui.theme.MonoSoftGray
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldBorder
+import com.example.ui.theme.PremiumGoldDark
+import com.example.ui.theme.PremiumGoldSoft
+import com.example.ui.theme.RouteEmerald
+import com.example.ui.theme.RouteEmeraldDark
+import com.example.ui.theme.RouteEmeraldSoft
 import com.example.ui.theme.WhatsAppGreen
 import kotlinx.coroutines.delay
 import kotlin.random.Random
@@ -97,12 +114,36 @@ private enum class OtpDeliveryChannel(
 fun AuthOtpScreen(
     selectedEdition: AppEdition,
     onBack: () -> Unit,
-    onOtpVerified: (contactLabel: String) -> Unit
+    onOtpVerified: (identity: OnboardingIdentity) -> Unit
 ) {
+    val context = LocalContext.current
     var activeTab by remember { mutableStateOf(AuthMethodTab.MOBILE) }
+    var fullName by remember { mutableStateOf("") }
+    var storeName by remember { mutableStateOf("") }
+    var commercialReg by remember { mutableStateOf("") }
+    var taxNumber by remember { mutableStateOf("") }
+    var commercialFileName by remember { mutableStateOf("") }
+    var commercialFileUri by remember { mutableStateOf("") }
+    var vatEnabled by remember { mutableStateOf(true) }
     var phoneDigits by remember { mutableStateOf("") }
     var emailText by remember { mutableStateOf("") }
     var selectedChannel by remember { mutableStateOf(OtpDeliveryChannel.WHATSAPP) }
+
+    val commercialDocPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            commercialFileUri = uri.toString()
+            val displayName = try {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            } catch (_: Exception) {
+                null
+            }
+            commercialFileName = displayName?.takeIf { it.isNotBlank() } ?: "commercial_register.pdf"
+        }
+    }
 
     var isOtpStep by remember { mutableStateOf(false) }
     var otpValue by remember { mutableStateOf("") }
@@ -218,16 +259,183 @@ fun AuthOtpScreen(
                     ) {
                         // Selected Role Tag
                         Surface(
-                            color = MonoSoftGray,
-                            shape = RoundedCornerShape(50.dp)
+                            color = PremiumGoldSoft,
+                            shape = RoundedCornerShape(50.dp),
+                            border = BorderStroke(1.dp, PremiumGoldBorder)
                         ) {
                             Text(
                                 text = "الدخول إلى: ${selectedEdition.titleAr}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MonoBlack,
-                                fontWeight = FontWeight.SemiBold,
+                                color = PremiumGoldDark,
+                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
+                        }
+
+                        // Role-specific Identity Registration Fields
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val nameLabel = when (selectedEdition) {
+                                AppEdition.CUSTOMER -> "الاسم الكامل للعميل"
+                                AppEdition.TECHNICIAN -> "اسم الفني / اسم الشهرة"
+                                AppEdition.MERCHANT -> "اسم التاجر / المالك"
+                                AppEdition.ADMIN -> "اسم المسؤول"
+                            }
+                            OutlinedTextField(
+                                value = fullName,
+                                onValueChange = { fullName = it.take(60); errorMessage = null },
+                                label = { Text(nameLabel) },
+                                placeholder = {
+                                    Text(
+                                        when (selectedEdition) {
+                                            AppEdition.TECHNICIAN -> "مثال: أحمد محمود"
+                                            AppEdition.MERCHANT -> "مثال: طارق فتحي"
+                                            else -> "مثال: محمد فارس"
+                                        },
+                                        color = MonoNeutralGray
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = MonoMidGray)
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MonoWhite,
+                                    unfocusedContainerColor = MonoWhite,
+                                    focusedBorderColor = MonoBlack,
+                                    unfocusedBorderColor = MonoBorderLight,
+                                    focusedLabelColor = MonoBlack
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_full_name_input")
+                            )
+
+                            if (selectedEdition == AppEdition.TECHNICIAN && fullName.isNotBlank()) {
+                                Surface(
+                                    color = RouteEmeraldSoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, RouteEmerald.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "سيتم الترحيب بك داخل التطبيق: «أهلاً يا أسطى ${fullName.trim().split(" ").first()}» ✓",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = RouteEmeraldDark,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            if (selectedEdition == AppEdition.MERCHANT) {
+                                OutlinedTextField(
+                                    value = storeName,
+                                    onValueChange = { storeName = it.take(80); errorMessage = null },
+                                    label = { Text("اسم المحل / المتجر") },
+                                    placeholder = { Text("مثال: مركز النيل لقطع الغيار", color = MonoNeutralGray) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MonoMidGray)
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MonoWhite,
+                                        unfocusedContainerColor = MonoWhite,
+                                        focusedBorderColor = MonoBlack,
+                                        unfocusedBorderColor = MonoBorderLight,
+                                        focusedLabelColor = MonoBlack
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_store_name_input")
+                                )
+
+                                // Optional Commercial File & Tax Card Section for VAT Invoicing
+                                Surface(
+                                    color = MonoWhite,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MonoBorderLight),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "الملف التجاري والضريبي (اختياري لإصدار فواتير ضريبة القيمة المضافة 14%)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MonoBlack,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = commercialReg,
+                                                onValueChange = { commercialReg = it.take(30) },
+                                                label = { Text("السجل التجاري") },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedTextField(
+                                                value = taxNumber,
+                                                onValueChange = { taxNumber = it.take(30) },
+                                                label = { Text("الرقم الضريبي") },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                commercialDocPicker.launch(arrayOf("application/pdf", "image/*"))
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (commercialFileName.isNotBlank()) RouteEmerald else MonoBorderLight
+                                            ),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("auth_attach_commercial_file_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (commercialFileName.isNotBlank()) Icons.Rounded.CheckCircle else Icons.Rounded.AttachFile,
+                                                contentDescription = null,
+                                                tint = if (commercialFileName.isNotBlank()) RouteEmeraldDark else MonoBlack,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (commercialFileName.isNotBlank()) {
+                                                    "تم إرفاق: $commercialFileName"
+                                                } else {
+                                                    "إرفاق الملف التجاري (PDF / صورة) — اختياري"
+                                                },
+                                                color = if (commercialFileName.isNotBlank()) RouteEmeraldDark else MonoBlack,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "تفعيل فاتورة ضريبة القيمة المضافة (14%)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MonoBlack
+                                            )
+                                            Switch(
+                                                checked = vatEnabled,
+                                                onCheckedChange = { vatEnabled = it }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         // Contact Input Field
@@ -346,6 +554,18 @@ fun AuthOtpScreen(
                     ) {
                         Button(
                             onClick = {
+                                if (fullName.trim().length < 2) {
+                                    errorMessage = when (selectedEdition) {
+                                        AppEdition.TECHNICIAN -> "يرجى كتابة اسمك أولاً ليتم الترحيب بك داخل التطبيق."
+                                        AppEdition.MERCHANT -> "يرجى كتابة اسم التاجر / المالك أولاً."
+                                        else -> "يرجى كتابة الاسم الكامل أولاً."
+                                    }
+                                    return@Button
+                                }
+                                if (selectedEdition == AppEdition.MERCHANT && storeName.trim().length < 2) {
+                                    errorMessage = "يرجى كتابة اسم المحل أو المتجر."
+                                    return@Button
+                                }
                                 val valid = if (activeTab == AuthMethodTab.MOBILE) {
                                     phoneDigits.length in 10..11
                                 } else {
@@ -411,11 +631,11 @@ fun AuthOtpScreen(
                             textAlign = TextAlign.Center
                         )
 
-                        // Honest local preview notice so user knows no live SMS gateway is billed
+                        // Honest local preview notice styled in warm champagne gold
                         Surface(
-                            color = MonoSoftGray,
+                            color = PremiumGoldSoft,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MonoBorderLight),
+                            border = BorderStroke(1.dp, PremiumGoldBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -426,7 +646,7 @@ fun AuthOtpScreen(
                                 Text(
                                     text = "رمز التحقق التجريبي للتجربة داخل التطبيق:",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MonoNeutralGray
+                                    color = PremiumGoldDark
                                 )
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
@@ -534,7 +754,19 @@ fun AuthOtpScreen(
                                     errorMessage = "رمز التحقق غير مطابق، راجع الرمز المعروض أعلاه."
                                     return@Button
                                 }
-                                onOtpVerified(contactDisplay)
+                                onOtpVerified(
+                                    OnboardingIdentity(
+                                        edition = selectedEdition,
+                                        contactLabel = contactDisplay,
+                                        displayName = fullName.trim(),
+                                        storeName = storeName.trim(),
+                                        commercialReg = commercialReg.trim(),
+                                        taxNumber = taxNumber.trim(),
+                                        commercialRegFileName = commercialFileName.trim(),
+                                        commercialRegUri = commercialFileUri.trim(),
+                                        vatEnabled = vatEnabled
+                                    )
+                                )
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MonoBlack,
@@ -595,11 +827,11 @@ private fun OtpChannelRadioCard(
     onClick: () -> Unit
 ) {
     Surface(
-        color = MonoWhite,
+        color = if (selected) MonoBlack else MonoWhite,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MonoBlack else MonoBorderLight
+            color = if (selected) PremiumGold else MonoBorderLight
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -624,14 +856,14 @@ private fun OtpChannelRadioCard(
                         .clip(CircleShape)
                         .border(
                             width = if (selected) 6.dp else 1.5.dp,
-                            color = if (selected) MonoBlack else MonoNeutralGray,
+                            color = if (selected) PremiumGold else MonoNeutralGray,
                             shape = CircleShape
                         )
                 )
                 Text(
                     text = channel.labelAr,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MonoBlack,
+                    color = if (selected) MonoWhite else MonoBlack,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 )
             }
@@ -639,7 +871,7 @@ private fun OtpChannelRadioCard(
             Icon(
                 imageVector = channel.icon,
                 contentDescription = null,
-                tint = channel.iconTint,
+                tint = if (selected && channel != OtpDeliveryChannel.WHATSAPP) PremiumGold else channel.iconTint,
                 modifier = Modifier.size(22.dp)
             )
         }

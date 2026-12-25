@@ -96,6 +96,7 @@ import com.example.ui.components.FaultVoiceReadoutButton
 import com.example.ui.components.ProtectedChatSheet
 import com.example.ui.components.PublicCarContactScreen
 import com.example.ui.components.QrArrivalScannerScreen
+import com.example.ui.components.SparePartsLookupScreen
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechnicianAcceptedSosManagementScreen
 import com.example.ui.components.TechnicianResponseCountdownScreen
@@ -104,9 +105,11 @@ import com.example.ui.theme.IncidentCrimson
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoCharcoal
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.NagdaNavy
 import com.example.ui.theme.OasisEmerald
 import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldBright
 import com.example.ui.theme.PremiumGoldSoft
 import com.example.ui.theme.RescueAmber
 import com.example.ui.theme.RouteEmerald
@@ -160,6 +163,7 @@ fun TechnicianProScreen(
     var declinedIds by remember { mutableStateOf(setOf<String>()) }
     var reviewTicketId by remember { mutableStateOf<String?>(null) }
     var managedTicketId by remember { mutableStateOf<String?>(null) }
+    var partsLookupTicket by remember { mutableStateOf<SosRequest?>(null) }
     var autoPromptedIds by remember { mutableStateOf(setOf<String>()) }
 
     val kycPicker = rememberLauncherForActivityResult(
@@ -182,6 +186,26 @@ fun TechnicianProScreen(
             autoPromptedIds = autoPromptedIds + nextId
             reviewTicketId = nextId
         }
+    }
+
+    val lookupTicket = partsLookupTicket
+    if (lookupTicket != null) {
+        SparePartsLookupScreen(
+            ticket = lookupTicket,
+            onBack = { partsLookupTicket = null },
+            onSendToScooter = { merchantName, partName ->
+                val msg = ScooterDeepLinker.launchScooter(
+                    context = context,
+                    provider = selectedScooter,
+                    districtName = lookupTicket.district,
+                    pickupLabel = "$merchantName ($partName)",
+                    isPartsRunner = true
+                )
+                onNotify(msg)
+            },
+            onNotify = onNotify
+        )
+        return
     }
 
     // External Public Contact Screen fallback if tech scans an unlinked car sticker
@@ -284,14 +308,7 @@ fun TechnicianProScreen(
                 onNotify(msg)
             },
             onPartsRunner = {
-                val msg = ScooterDeepLinker.launchScooter(
-                    context = context,
-                    provider = selectedScooter,
-                    districtName = managedTicket.district,
-                    pickupLabel = "أقرب محل قطع غيار متعاقد",
-                    isPartsRunner = true
-                )
-                onNotify(msg)
+                partsLookupTicket = managedTicket
             },
             onBack = { managedTicketId = null }
         )
@@ -491,10 +508,14 @@ fun TechnicianProScreen(
                 colors = CardDefaults.cardColors(containerColor = MonoBlack),
                 shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.5.dp, PremiumGold),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth().testTag("tech_gold_wallet_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(NagdaGradients.ObsidianGoldCard)
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -510,35 +531,50 @@ fun TechnicianProScreen(
                         Icon(
                             Icons.Rounded.AccountBalanceWallet,
                             contentDescription = null,
-                            tint = PremiumGold
+                            tint = PremiumGoldBright
                         )
                     }
                     Text(
                         text = "$balance.00 ج.م",
                         fontSize = 36.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = PremiumGold
+                        color = PremiumGoldBright
                     )
                     Text(
                         text = "رصيد معلق (بلاغات جارية): $pendingEscrow ج.م",
                         style = MaterialTheme.typography.bodySmall,
                         color = MonoWhite.copy(alpha = 0.72f)
                     )
-                    Button(
-                        onClick = { showWithdrawDialog = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PremiumGold,
-                            contentColor = MonoBlack
-                        ),
+                    Surface(
+                        color = Color.Transparent,
                         shape = RoundedCornerShape(14.dp),
+                        onClick = { showWithdrawDialog = true },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
                             .testTag("tech_withdraw_now_button")
                     ) {
-                        Text("سحب الأرباح الآن", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(NagdaGradients.MetallicGoldButton),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "سحب الأرباح الآن",
+                                color = MonoBlack,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = null,
+                                tint = MonoBlack,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

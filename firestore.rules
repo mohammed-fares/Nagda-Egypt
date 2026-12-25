@@ -230,5 +230,94 @@ service cloud.firestore {
         allow delete: if false;
       }
     }
+
+    // --- Shared Real-Time Collections (Blueprint & Web Dashboard Sync) ---
+    function isValidSosTicket(data, ticketId) {
+      return data.ticketId is string && data.ticketId == ticketId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.status in ['EMERGENCY_TRIGGERED', 'SEARCHING_TECH', 'ASSIGNED', 'ARRIVED', 'COMPLETED', 'CANCELLED'] &&
+        data.customer is map &&
+        data.customer.keys().hasAll(['uid', 'name', 'phone']) &&
+        data.customer.uid == data.ownerUid &&
+        data.customer.name is string && data.customer.name.size() <= 80 &&
+        data.customer.phone is string && data.customer.phone.size() <= 30 &&
+        data.vehicle is map &&
+        data.vehicle.keys().hasAll(['brandModel', 'plateNumber']) &&
+        data.vehicle.brandModel is string && data.vehicle.brandModel.size() <= 120 &&
+        data.vehicle.plateNumber is string && data.vehicle.plateNumber.size() <= 30 &&
+        data.location is map &&
+        data.location.keys().hasAll(['lat', 'lng', 'address']) &&
+        data.location.lat is number && data.location.lat >= -90 && data.location.lat <= 90 &&
+        data.location.lng is number && data.location.lng >= -180 && data.location.lng <= 180 &&
+        data.location.address is string && data.location.address.size() <= 200 &&
+        data.finance is map &&
+        data.finance.keys().hasAll(['depositAmount', 'depositStatus', 'arrivalOtp']) &&
+        data.finance.depositAmount is int && data.finance.depositAmount >= 0 && data.finance.depositAmount <= 50000 &&
+        data.finance.depositStatus in ['LOCKED', 'RELEASED', 'REFUNDED'] &&
+        data.finance.arrivalOtp is string && data.finance.arrivalOtp.size() == 4 && data.finance.arrivalOtp.matches('^[0-9]{4}$') &&
+        (!('diagnosis' in data) || (
+          data.diagnosis is map &&
+          data.diagnosis.category is string && data.diagnosis.category.size() <= 60 &&
+          data.diagnosis.quickTags is list && data.diagnosis.quickTags.size() <= 15 &&
+          data.diagnosis.audioUrl is string && data.diagnosis.audioUrl.size() <= 500 &&
+          data.diagnosis.photoUrl is string && data.diagnosis.photoUrl.size() <= 500 &&
+          data.diagnosis.aiSummary is string && data.diagnosis.aiSummary.size() <= 1500
+        )) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMerchantUpload(data) {
+      return data.merchantId is string && data.merchantId.size() >= 1 && data.merchantId.size() <= 128 &&
+        data.rawTextContent is string && data.rawTextContent.size() >= 1 && data.rawTextContent.size() <= 50000 &&
+        data.fileType is string && data.fileType.size() >= 1 && data.fileType.size() <= 40 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    match /sos_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(ticketId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().keys().hasAll(['ticketId', 'ownerUid', 'status', 'customer', 'vehicle', 'location', 'finance', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'customer', 'vehicle', 'location', 'finance', 'diagnosis', 'createdAt', 'updatedAt']) &&
+        isValidSosTicket(incoming(), ticketId);
+
+      allow update: if isSignedIn() &&
+        isValidId(ticketId) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ticketId == existing().ticketId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().finance.arrivalOtp == existing().finance.arrivalOtp &&
+        incoming().customer.uid == existing().customer.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'diagnosis', 'finance', 'updatedAt']) &&
+        isValidSosTicket(incoming(), ticketId);
+
+      allow delete: if isSignedIn() && isValidId(ticketId) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /system_settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'global_config';
+      allow list: if false;
+      allow write: if false; // Managed server-side by Admin SDK / Cloud Functions
+    }
+
+    match /merchant_uploads/{uploadId} {
+      allow get: if isSignedIn() && isValidId(uploadId) && existing().merchantId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.merchantId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(uploadId) &&
+        incoming().merchantId == request.auth.uid &&
+        incoming().keys().hasAll(['merchantId', 'rawTextContent', 'fileType', 'createdAt']) &&
+        incoming().keys().hasOnly(['merchantId', 'rawTextContent', 'fileType', 'createdAt']) &&
+        isValidMerchantUpload(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(uploadId) && existing().merchantId == request.auth.uid;
+    }
   }
 }

@@ -30,55 +30,67 @@ import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorderLight
 import com.example.ui.theme.MonoOffWhite
 import com.example.ui.theme.MonoWhite
+import com.example.ui.theme.NagdaGradients
+import com.example.ui.theme.PremiumGold
 
 /**
  * Custom Nagda Egypt brand emblem:
- * Matte-black rounded square (#111111) with centered bold white Arabic letter "ن",
- * plus an emergency red (#E53935) badge with a white "+" on the physical top-left corner.
+ * Obsidian rounded square with subtle depth sheen, centered bold white Arabic letter "ن",
+ * plus an emergency crimson (#E53935) badge with a crisp white "+" on the top-left corner.
  */
 @Composable
 fun NagdaLogo(
     size: Dp = 88.dp,
+    goldRim: Boolean = false,
+    badgeBorderColor: Color = MonoOffWhite,
     modifier: Modifier = Modifier
 ) {
     // Force LTR inside the logo container so the red "+" badge always stays on the physical top-left corner
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        val outerPad = (size * 0.14f).coerceAtLeast(4.dp)
         Box(
             modifier = modifier
-                .size(size + 14.dp)
+                .size(size + outerPad)
                 .semantics { contentDescription = "شعار نجدة مصر" },
             contentAlignment = Alignment.Center
         ) {
-            // Main matte black rounded square with bold white "ن"
+            val shape = RoundedCornerShape(size * 0.24f)
             Box(
                 modifier = Modifier
                     .size(size)
-                    .clip(RoundedCornerShape(size * 0.24f))
-                    .background(MonoBlack),
+                    .clip(shape)
+                    .background(if (goldRim) NagdaGradients.ObsidianGoldCard else NagdaGradients.ObsidianSurface)
+                    .border(
+                        width = if (goldRim) (size * 0.025f).coerceAtLeast(1.dp) else 0.dp,
+                        color = if (goldRim) PremiumGold.copy(alpha = 0.72f) else Color.Transparent,
+                        shape = shape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "ن",
                     fontFamily = CairoFontFamily,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = (size.value * 0.56f).sp,
+                    fontSize = (size.value * 0.54f).sp,
                     color = MonoWhite
                 )
             }
 
-            // Red emergency badge (+) on top-left corner with clean white separator border
+            // Red emergency badge (+) on top-left corner with crisp separator border
             val badgeSize = size * 0.36f
+            val badgeShape = RoundedCornerShape(badgeSize * 0.28f)
+            val borderW = (size * 0.03f).coerceIn(1.2.dp, 2.5.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = 2.dp, y = 0.dp)
+                    .offset(x = (size * 0.01f), y = 0.dp)
                     .size(badgeSize)
-                    .clip(RoundedCornerShape(badgeSize * 0.28f))
+                    .clip(badgeShape)
                     .background(EmergencyRed)
                     .border(
-                        width = 2.5.dp,
-                        color = MonoOffWhite,
-                        shape = RoundedCornerShape(badgeSize * 0.28f)
+                        width = borderW,
+                        color = badgeBorderColor,
+                        shape = badgeShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
