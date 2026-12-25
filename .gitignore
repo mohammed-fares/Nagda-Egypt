@@ -23,3 +23,6 @@ node_modules/
 functions/node_modules/
 .android-preview/
 *-debug.log
+
+# Local Firebase Android configuration
+app/google-services.json
