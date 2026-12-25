@@ -4,11 +4,14 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.QrCodeUtils
 import com.example.data.AiDiagnosisResult
 import com.example.data.AiMarketingDraft
 import com.example.data.CampaignStatus
+import com.example.data.CampaignType
 import com.example.data.ChatMessage
 import com.example.data.MarketingCampaign
+import com.example.data.MarketingOptimizationAdvice
 import com.example.data.NagdaAiService
 import com.example.data.NagdaDataSource
 import com.example.data.SosRequest
@@ -75,6 +78,9 @@ class NagdaViewModel(
     private val _marketingDraftState = MutableStateFlow<UiState<AiMarketingDraft>>(UiState.Idle)
     val marketingDraftState: StateFlow<UiState<AiMarketingDraft>> = _marketingDraftState.asStateFlow()
 
+    private val _optimizationState = MutableStateFlow<UiState<MarketingOptimizationAdvice>>(UiState.Idle)
+    val optimizationState: StateFlow<UiState<MarketingOptimizationAdvice>> = _optimizationState.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
@@ -95,6 +101,22 @@ class NagdaViewModel(
     fun updatePreferredRole(roleKey: String) {
         viewModelScope.launch {
             repository.updateProfileFields(preferredRole = roleKey)
+        }
+    }
+
+    fun updateProfileIdentity(displayName: String, phone: String, district: String) {
+        val cleanDistrict = district.ifBlank { _selectedDistrict.value }
+        _selectedDistrict.value = cleanDistrict
+        viewModelScope.launch {
+            repository.updateProfileFields(
+                displayName = displayName.trim().takeIf { it.isNotEmpty() },
+                phone = phone.trim().takeIf { it.isNotEmpty() },
+                district = cleanDistrict
+            ).onSuccess {
+                _snackbarEvents.tryEmit("تم حفظ بيانات الملف الشخصي بنجاح ✅")
+            }.onFailure {
+                _snackbarEvents.tryEmit("تم الحفظ محلياً — تعذر التزامن السحابي: ${it.localizedMessage}")
+            }
         }
     }
 
@@ -145,7 +167,10 @@ class NagdaViewModel(
     fun generateMarketingContent(
         topic: String,
         platform: String,
-        targetDistrict: String
+        targetDistrict: String,
+        preferredMode: CampaignType? = null,
+        targetAudience: String = "أصحاب السيارات الخاصة",
+        budgetEgp: Int = 500
     ) {
         if (topic.isBlank()) {
             _snackbarEvents.tryEmit("اكتب فكرة الحملة أو العرض أولاً.")
@@ -157,7 +182,10 @@ class NagdaViewModel(
                 val draft = aiService.generateMarketingCampaign(
                     topic = topic.trim(),
                     platform = platform,
-                    targetDistrict = targetDistrict
+                    targetDistrict = targetDistrict,
+                    preferredMode = preferredMode,
+                    targetAudience = targetAudience,
+                    budgetEgp = budgetEgp
                 )
                 _marketingDraftState.value = UiState.Success(draft)
                 repository.saveCampaign(topic, platform, targetDistrict, draft)
@@ -171,6 +199,23 @@ class NagdaViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Marketing generation failed", e)
                 _marketingDraftState.value = UiState.Error(e.localizedMessage ?: "تعذر توليد المحتوى التسويقي.")
+            }
+        }
+    }
+
+    fun optimizeCampaign(campaign: MarketingCampaign, performanceNotes: String) {
+        _optimizationState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val advice = aiService.optimizeCampaignStrategy(campaign, performanceNotes)
+                _optimizationState.value = UiState.Success(advice)
+                _snackbarEvents.tryEmit("تم تحليل الحملة وإعداد توصيات التحسين الذكي ✅")
+            } catch (e: TimeoutCancellationException) {
+                _optimizationState.value = UiState.Error("انتهت مهلة تحليل الحملة. حاول مرة أخرى.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _optimizationState.value = UiState.Error(e.localizedMessage ?: "تعذر تحسين الحملة حالياً.")
             }
         }
     }
@@ -193,6 +238,26 @@ class NagdaViewModel(
             repository.addVehicle(brand, model, year, fuelType, plateNumber, color)
                 .onSuccess { _snackbarEvents.tryEmit("تمت إضافة السيارة بنجاح") }
                 .onFailure { _snackbarEvents.tryEmit("تعذر إضافة السيارة: ${it.localizedMessage}") }
+        }
+    }
+
+    fun updateVehicle(
+        vehicleId: String,
+        brand: String,
+        model: String,
+        year: Long,
+        fuelType: String,
+        plateNumber: String,
+        color: String?
+    ) {
+        if (brand.isBlank() || model.isBlank() || plateNumber.isBlank()) {
+            _snackbarEvents.tryEmit("يرجى استكمال الماركة والموديل ورقم اللوحة.")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateVehicle(vehicleId, brand, model, year, fuelType, plateNumber, color)
+                .onSuccess { _snackbarEvents.tryEmit("تم تحديث بيانات السيارة بنجاح ✅") }
+                .onFailure { _snackbarEvents.tryEmit("تعذر تحديث السيارة: ${it.localizedMessage}") }
         }
     }
 
@@ -260,6 +325,29 @@ class NagdaViewModel(
         }
     }
 
+    fun acceptSosRequestAsTechnician(request: SosRequest, techDisplayName: String) {
+        val cleanName = techDisplayName.ifBlank { "فني نجدة مصر المعتمد" }
+        val eta = request.slaDeadlineMinutes.coerceIn(8L, 25L)
+        viewModelScope.launch {
+            repository.updateSosStatus(
+                requestId = request.id,
+                newStatus = SosStatus.ASSIGNED,
+                assignedTechName = "$cleanName - متخصص ${request.faultCategory}",
+                assignedEtaMin = eta,
+                delayedFlag = false
+            ).onSuccess {
+                repository.sendChatMessage(
+                    requestId = request.id,
+                    senderRole = "SYSTEM",
+                    rawText = "وافق الفني $cleanName على الطلب بعد مراجعة التشخيص الكامل وتجهيز الأدوات المطلوبة (${request.faultCategory}). الوصول المتوقع خلال $eta دقيقة."
+                )
+                _snackbarEvents.tryEmit("تمت الموافقة على طلب الاستغاثة وتجهيز المسار للعميل ✅")
+            }.onFailure {
+                _snackbarEvents.tryEmit("تعذر قبول الطلب: ${it.localizedMessage}")
+            }
+        }
+    }
+
     fun cancelSearchingRequest(request: SosRequest) {
         val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 1250L
         val refund = request.dispatchFeeEgp + request.scooterFeeEgp
@@ -284,7 +372,22 @@ class NagdaViewModel(
         }
     }
 
-    fun verifyArrivalOtp(request: SosRequest, enteredOtp: String): Boolean {
+    fun verifyArrivalQr(request: SosRequest, rawPayload: String): Boolean {
+        val parsed = QrCodeUtils.parseArrivalQrPayload(rawPayload)
+        if (parsed == null) {
+            _snackbarEvents.tryEmit("رمز QR غير صالح أو لا يخص تطبيق نجدة مصر.")
+            return false
+        }
+        val ticketMatches = parsed.ticketId == null || parsed.ticketId == request.id
+        return if (ticketMatches && parsed.otp == request.arrivalOtp) {
+            verifyArrivalOtp(request, parsed.otp, viaQr = true)
+        } else {
+            _snackbarEvents.tryEmit("رمز QR لا يطابق طلب الاستغاثة الحالي! تأكد من مسح الرمز الظاهر على شاشة العميل.")
+            false
+        }
+    }
+
+    fun verifyArrivalOtp(request: SosRequest, enteredOtp: String, viaQr: Boolean = false): Boolean {
         return if (enteredOtp.trim() == request.arrivalOtp) {
             viewModelScope.launch {
                 repository.updateSosStatus(
@@ -294,19 +397,29 @@ class NagdaViewModel(
                     delayedFlag = false
                 ).onSuccess {
                     repository.addWalletTransaction(
-                        title = "تحرير عربون الانتقال بعد كود OTP",
+                        title = if (viaQr) "تحرير عربون الانتقال بعد مسح QR العميل"
+                        else "تحرير عربون الانتقال بعد كود OTP",
                         amountEgp = request.dispatchFeeEgp,
                         txType = "ESCROW_RELEASE",
                         referenceId = request.id
                     )
-                    _snackbarEvents.tryEmit("تم التحقق من الكود! تم تأكيد الوصول وصرف عربون الانتقال.")
+                    repository.sendChatMessage(
+                        requestId = request.id,
+                        senderRole = "SYSTEM",
+                        rawText = if (viaQr) "تم مسح QR كود العميل بنجاح وتأكيد وصول الفني الفعلي بجانب السيارة."
+                        else "تم التحقق من كود الوصول (OTP) وتأكيد وصول الفني الفعلي."
+                    )
+                    _snackbarEvents.tryEmit(
+                        if (viaQr) "تم مسح QR العميل بنجاح! تم تأكيد الوصول وصرف عربون الانتقال ✅"
+                        else "تم التحقق من الكود! تم تأكيد الوصول وصرف عربون الانتقال."
+                    )
                 }.onFailure {
                     _snackbarEvents.tryEmit("خطأ في تحديث الحالة: ${it.localizedMessage}")
                 }
             }
             true
         } else {
-            _snackbarEvents.tryEmit("كود التحقق غير صحيح! اطلب الكود المكون من 4 أرقام من شاشة العميل.")
+            _snackbarEvents.tryEmit("كود التحقق غير صحيح! امسح QR العميل أو اطلب الكود المكون من 4 أرقام.")
             false
         }
     }
@@ -442,6 +555,29 @@ class NagdaViewModel(
                     referenceId = "topup_${System.currentTimeMillis() / 1000}"
                 )
                 _snackbarEvents.tryEmit("تم شحن $amountEgp ج.م في المحفظة بنجاح")
+            }
+        }
+    }
+
+    fun withdrawWallet(amountEgp: Long, methodLabel: String) {
+        val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 2850L
+        val safeWithdraw = amountEgp.coerceAtLeast(50L).coerceAtMost(currentBalance.coerceAtLeast(50L))
+        if (currentBalance < 50L) {
+            _snackbarEvents.tryEmit("الرصيد المتاح أقل من الحد الأدنى للسحب (50 ج.م).")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateProfileFields(
+                walletDeltaEgp = -safeWithdraw,
+                currentWalletBalance = currentBalance
+            ).onSuccess {
+                repository.addWalletTransaction(
+                    title = "سحب أرباح إلى $methodLabel",
+                    amountEgp = -safeWithdraw,
+                    txType = "WITHDRAW",
+                    referenceId = "wd_${System.currentTimeMillis() / 1000}"
+                )
+                _snackbarEvents.tryEmit("تم إرسال طلب سحب $safeWithdraw ج.م إلى $methodLabel بنجاح ✅")
             }
         }
     }

@@ -61,6 +61,8 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
     }
 
     override suspend fun updateProfileFields(
+        displayName: String?,
+        phone: String?,
         district: String?,
         preferredRole: String?,
         kycStatus: String?,
@@ -71,7 +73,8 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
         val current = profileFlow.value ?: UserProfile(
             id = "guest_local",
             userId = "guest_local",
-            displayName = "مستخدم ضيف",
+            displayName = displayName?.takeIf { it.isNotBlank() } ?: "مستخدم ضيف",
+            phone = phone,
             district = district ?: "مدينة نصر",
             preferredRole = preferredRole ?: "CUSTOMER",
             walletBalanceEgp = currentWalletBalance
@@ -79,6 +82,8 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
         val newBalance = walletDeltaEgp?.let { (current.walletBalanceEgp + it).coerceIn(0L, 1_000_000L) }
             ?: current.walletBalanceEgp
         val updated = current.copy(
+            displayName = displayName?.trim()?.takeIf { it.isNotEmpty() }?.take(80) ?: current.displayName,
+            phone = phone?.trim()?.take(30) ?: current.phone,
             district = district ?: current.district,
             preferredRole = preferredRole ?: current.preferredRole,
             kycStatus = kycStatus ?: current.kycStatus,
@@ -112,6 +117,32 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
             updatedAt = Timestamp.now()
         )
         saveVehicles(listOf(item) + vehiclesFlow.value)
+        return Result.success(Unit)
+    }
+
+    override suspend fun updateVehicle(
+        vehicleId: String,
+        brand: String,
+        model: String,
+        year: Long,
+        fuelType: String,
+        plateNumber: String,
+        color: String?
+    ): Result<Unit> {
+        val updated = vehiclesFlow.value.map { item ->
+            if (item.id == vehicleId) {
+                item.copy(
+                    brand = brand.trim().take(50),
+                    model = model.trim().take(60),
+                    year = year.coerceIn(1970L, 2030L),
+                    fuelType = fuelType,
+                    plateNumber = plateNumber.trim().take(30),
+                    color = color?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+                    updatedAt = Timestamp.now()
+                )
+            } else item
+        }
+        saveVehicles(updated)
         return Result.success(Unit)
     }
 
@@ -307,6 +338,7 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
             put("id", profile.id)
             put("userId", profile.userId)
             put("displayName", profile.displayName)
+            profile.phone?.let { put("phone", it) }
             put("district", profile.district)
             put("preferredRole", profile.preferredRole)
             put("rating", profile.rating)
@@ -326,6 +358,7 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
                 id = j.optString("id", "guest_local"),
                 userId = j.optString("userId", "guest_local"),
                 displayName = j.optString("displayName", "مستخدم ضيف"),
+                phone = j.optString("phone").takeIf { it.isNotBlank() },
                 district = j.optString("district", "مدينة نصر"),
                 preferredRole = j.optString("preferredRole", "CUSTOMER"),
                 rating = j.optDouble("rating", 4.9),

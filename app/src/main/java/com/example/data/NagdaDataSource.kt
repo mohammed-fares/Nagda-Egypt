@@ -6,6 +6,8 @@ interface NagdaDataSource {
     fun observeProfile(): Flow<UserProfile?>
     suspend fun ensureUserProfile(displayName: String, district: String = "مدينة نصر"): Result<Unit>
     suspend fun updateProfileFields(
+        displayName: String? = null,
+        phone: String? = null,
         district: String? = null,
         preferredRole: String? = null,
         kycStatus: String? = null,
@@ -16,6 +18,15 @@ interface NagdaDataSource {
 
     fun observeVehicles(): Flow<List<Vehicle>>
     suspend fun addVehicle(
+        brand: String,
+        model: String,
+        year: Long,
+        fuelType: String,
+        plateNumber: String,
+        color: String?
+    ): Result<Unit>
+    suspend fun updateVehicle(
+        vehicleId: String,
         brand: String,
         model: String,
         year: Long,

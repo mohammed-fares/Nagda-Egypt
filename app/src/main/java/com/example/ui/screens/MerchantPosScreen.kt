@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,55 +17,65 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.AiCatalogStore
+import com.example.data.AppEdition
+import com.example.data.ExtendedProfileStore
 import com.example.data.PartBroadcastRequest
+import com.example.ui.components.MerchantAiVaultTabContent
+import com.example.ui.components.MerchantPosTabContent
+import com.example.ui.components.MerchantWalletTabContent
+import com.example.ui.components.formatMerchantMoney
+import com.example.ui.theme.EmergencyRed
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoWhite
-
-private fun formatMoney(egp: Int, currencyCode: String): String {
-    return if (currencyCode == "USD") {
-        val usd = (egp / 49.0)
-        "$${"%.0f".format(usd)}"
-    } else {
-        "$egp ج.م"
-    }
-}
+import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.PremiumGoldDark
+import com.example.ui.theme.PremiumGoldSoft
+import com.example.ui.theme.RouteEmerald
+import com.example.ui.theme.RouteEmeraldDark
+import com.example.ui.theme.RouteEmeraldSoft
 
 @Composable
 fun MerchantPosScreen(
@@ -73,6 +84,21 @@ fun MerchantPosScreen(
     onToggleCurrency: () -> Unit,
     onNotify: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val catalogStore = remember(context) { AiCatalogStore(context) }
+    val merchantBalance by catalogStore.merchantBalanceEgp.collectAsStateWithLifecycle()
+    val merchantExt = remember(context) {
+        ExtendedProfileStore(context).load(
+            edition = AppEdition.MERCHANT,
+            fallbackName = "مركز النيل لقطع الغيار",
+            fallbackContact = "",
+            fallbackDistrict = "مدينة نصر"
+        )
+    }
+
+    var activeTab by remember { mutableIntStateOf(0) } // 0=الطلبات, 1=POS, 2=المخزن الذكي AI, 3=محفظتي
+    var orderFilter by remember { mutableStateOf("PENDING") } // PENDING / QUOTED / COMPLETED
+
     val requests = remember {
         mutableStateListOf(
             PartBroadcastRequest(
@@ -104,474 +130,321 @@ fun MerchantPosScreen(
             )
         )
     }
+    val inlinePrices = remember { mutableStateMapOf("req_101" to "650", "req_102" to "1450", "req_103" to "1150") }
+    val inlineConditions = remember { mutableStateMapOf("req_101" to "جديد", "req_102" to "جديد", "req_103" to "استيراد") }
 
-    var quoteTarget by remember { mutableStateOf<PartBroadcastRequest?>(null) }
-    val pendingRequests = requests.filter { it.status == "PENDING" }
-    val answeredRequests = requests.filter { it.status != "PENDING" }
-    val dailySalesEgp = 12450 + answeredRequests.filter { it.status == "QUOTED" }.sumOf { it.quotedPriceEgp ?: 0 }
+    val pendingCount = requests.count { it.status == "PENDING" }
+    val deliveringCount = requests.count { it.status == "QUOTED" }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // High-Contrast Monochrome Sales Header (Blueprint v5.0 Page 5)
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MonoBlack),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Persistent Store Header matching Image 5
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Column {
-                            Text(
-                                text = if (isEnglish) "Merchant POS • Live Feed" else "منظومة قطع الغيار — لوحة التاجر",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MonoWhite,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (isEnglish) "Instant broadcast receiver (< 3s response)" else "جهاز استقبال لحظي لطلبات الورش القريبة",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MonoWhite.copy(alpha = 0.72f)
-                            )
-                        }
-                        Surface(
-                            color = MonoWhite.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50.dp),
-                            onClick = onToggleCurrency
+                        Box(
+                            modifier = Modifier.size(44.dp).clip(CircleShape).background(MonoBlack),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = if (currencyCode == "USD") "USD / ج.م" else "ج.م / USD",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MonoWhite,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                            Icon(Icons.Rounded.Storefront, contentDescription = null, tint = PremiumGold, modifier = Modifier.size(22.dp))
                         }
-                    }
-
-                    HorizontalDivider(color = MonoWhite.copy(alpha = 0.14f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
                         Column {
                             Text(
-                                text = if (isEnglish) "Today's Sales" else "مبيعات اليوم",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MonoWhite.copy(alpha = 0.68f)
-                            )
-                            Text(
-                                text = formatMoney(dailySalesEgp, currencyCode),
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MonoWhite,
+                                text = merchantExt.storeName.ifBlank { "مركز النيل لقطع الغيار" },
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = if (isEnglish) "Avg Response" else "سرعة الاستجابة",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MonoWhite.copy(alpha = 0.68f)
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Speed,
-                                    contentDescription = null,
-                                    tint = MonoWhite,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (isEnglish) "2.4 sec" else "2.4 ثانية",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MonoWhite,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Critical Lock-Screen Alert Preview Banner (Blueprint v5.0 Page 5)
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isEnglish) "Critical Lock-Screen Alert Ready" else "نظام التنبيه الحرج فوق شاشة القفل مفعّل",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Vibration,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isEnglish) "Pulse vibration [0,600,200,600,200,800]" else "اهتزاز نبضي + رنين مستمر للطلبات العاجلة",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Incoming Pending Request Cards
-        item {
-            Text(
-                text = if (isEnglish) "Incoming Broadcasts (${pendingRequests.size})" else "الطلبات الواردة قيد الانتظار (${pendingRequests.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        if (pendingRequests.isEmpty()) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp).fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Text(
-                            text = if (isEnglish) "All incoming requests answered" else "تم الرد على جميع الطلبات الواردة",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isEnglish) "You are ranked high for fast responses." else "سرعة استجابتك ترفع ترتيب متجرك في البحث.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-        } else {
-            items(pendingRequests, key = { it.id }) { req ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(50.dp)
-                            ) {
-                                Text(
-                                    text = if (isEnglish) "URGENT • ${req.requestedMinutesAgo}m ago" else "عاجل • منذ ${req.requestedMinutesAgo} دقيقة",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Text(
-                                text = "${req.distanceMeters} م",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Inventory2,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = req.partName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "${req.carModel} • ${req.oemCode}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = req.workshopName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        // Exact 2-Button Ultra-Fast POS Response (Blueprint v5.0 Page 5)
-                        Button(
-                            onClick = { quoteTarget = req },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("merchant_available_${req.id}")
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (isEnglish) "Available + Enter Price & Condition" else "متوفر + إدخال السعر والحالة",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val idx = requests.indexOfFirst { it.id == req.id }
-                                if (idx >= 0) {
-                                    requests[idx] = req.copy(status = "UNAVAILABLE")
+                                Surface(color = RouteEmeraldSoft, shape = RoundedCornerShape(50.dp)) {
+                                    Text(
+                                        text = "● متصل للطلبات",
+                                        color = RouteEmeraldDark,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
                                 }
-                                onNotify(
-                                    if (isEnglish) "Marked unavailable instantly."
-                                    else "تم تسجيل القطعة غير متوفرة وإبلاغ الصنايعي فوراً."
-                                )
-                            },
-                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("merchant_unavailable_${req.id}")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isEnglish) "Not Available (Out of Stock)" else "غير متوفر (ليس بالمخزن)",
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Smart QR Sticker Traffic Note
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCode2,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (isEnglish) {
-                            "Public QR sticker scans bring direct street orders straight into your feed."
-                        } else {
-                            "مسح الاستيكر الذكي على السيارات في الشارع يجلب طلبات إضافية مباشرة لمتجرك."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Answered History
-        if (answeredRequests.isNotEmpty()) {
-            item {
-                Text(
-                    text = if (isEnglish) "Recent Responses" else "الردود الأخيرة",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            items(answeredRequests, key = { it.id }) { req ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(req.partName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(req.workshopName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (req.status == "QUOTED") {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(50.dp)
-                            ) {
-                                Text(
-                                    text = "${formatMoney(req.quotedPriceEgp ?: 0, currencyCode)} • ${req.quotedCondition}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(50.dp),
+                                    onClick = onToggleCurrency
+                                ) {
+                                    Text(
+                                        text = currencyCode,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
-                        } else {
-                            Text(
-                                text = if (isEnglish) "Unavailable" else "غير متوفر",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    }
+
+                    Surface(
+                        color = PremiumGoldSoft,
+                        shape = RoundedCornerShape(50.dp),
+                        border = BorderStroke(1.dp, PremiumGold.copy(alpha = 0.6f)),
+                        onClick = { activeTab = 3 }
+                    ) {
+                        Text(
+                            text = formatMerchantMoney(merchantBalance, currencyCode),
+                            color = MonoBlack,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                // 4 Sub-Tabs: الطلبات | نقطة البيع POS | المخزن الذكي AI | محفظتي
+                val tabs = listOf(
+                    Triple(0, "الطلبات ($pendingCount)", Icons.Rounded.LocalShipping),
+                    Triple(1, "نقطة البيع POS", Icons.Rounded.PointOfSale),
+                    Triple(2, "المخزن الذكي AI", Icons.Rounded.SmartToy),
+                    Triple(3, "محفظتي وحسابي", Icons.Rounded.AccountBalanceWallet)
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    tabs.forEach { (idx, label, icon) ->
+                        val selected = activeTab == idx
+                        FilterChip(
+                            selected = selected,
+                            onClick = { activeTab = idx },
+                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(label, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MonoBlack,
+                                selectedLabelColor = MonoWhite,
+                                selectedLeadingIconColor = PremiumGold
+                            ),
+                            modifier = Modifier.testTag("merchant_tab_$idx")
+                        )
+                    }
+                }
+            }
+        }
+
+        when (activeTab) {
+            1 -> MerchantPosTabContent(
+                catalogStore = catalogStore,
+                currencyCode = currencyCode,
+                isEnglish = isEnglish,
+                onNotify = onNotify
+            )
+            2 -> MerchantAiVaultTabContent(
+                catalogStore = catalogStore,
+                currencyCode = currencyCode,
+                onNotify = onNotify
+            )
+            3 -> MerchantWalletTabContent(
+                catalogStore = catalogStore,
+                currencyCode = currencyCode,
+                onNotify = onNotify
+            )
+            else -> {
+                val shown = when (orderFilter) {
+                    "PENDING" -> requests.filter { it.status == "PENDING" }
+                    "QUOTED" -> requests.filter { it.status == "QUOTED" }
+                    else -> requests.filter { it.status == "COMPLETED" || it.status == "UNAVAILABLE" }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = orderFilter == "PENDING",
+                                onClick = { orderFilter = "PENDING" },
+                                label = { Text("طلبات تسعير عاجلة ($pendingCount)", fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MonoBlack,
+                                    selectedLabelColor = PremiumGold
+                                )
                             )
+                            FilterChip(
+                                selected = orderFilter == "QUOTED",
+                                onClick = { orderFilter = "QUOTED" },
+                                label = { Text("قيد التوصيل ($deliveringCount)", fontWeight = FontWeight.Bold) }
+                            )
+                            FilterChip(
+                                selected = orderFilter == "COMPLETED",
+                                onClick = { orderFilter = "COMPLETED" },
+                                label = { Text("مكتملة / مؤرشفة", fontWeight = FontWeight.Bold) }
+                            )
+                        }
+                    }
+
+                    if (shown.isEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp).fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = RouteEmerald, modifier = Modifier.size(34.dp))
+                                    Text("لا توجد طلبات في هذا القسم حالياً", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        items(shown, key = { it.id }) { req ->
+                            val curPrice = inlinePrices[req.id] ?: "650"
+                            val curCondition = inlineConditions[req.id] ?: "جديد"
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.5.dp, if (req.status == "PENDING") PremiumGold else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = if (req.status == "PENDING") PremiumGoldSoft else RouteEmeraldSoft,
+                                            shape = RoundedCornerShape(50.dp)
+                                        ) {
+                                            Text(
+                                                text = if (req.status == "PENDING") "⚡ عاجل • منذ ${req.requestedMinutesAgo} دق" else if (req.status == "QUOTED") "تم إرسال العرض ✓" else "مغلق",
+                                                color = if (req.status == "PENDING") PremiumGoldDark else RouteEmeraldDark,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Text("${req.distanceMeters} م", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = MonoBlack)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(req.partName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                            Text("${req.carModel} • ${req.oemCode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(req.workshopName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+
+                                    if (req.status == "PENDING") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            listOf("جديد", "استيراد").forEach { cond ->
+                                                FilterChip(
+                                                    selected = curCondition == cond,
+                                                    onClick = { inlineConditions[req.id] = cond },
+                                                    label = { Text(cond, fontWeight = FontWeight.Bold) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MonoBlack,
+                                                        selectedLabelColor = PremiumGold
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedTextField(
+                                                value = curPrice,
+                                                onValueChange = { inlinePrices[req.id] = it.filter(Char::isDigit).take(6) },
+                                                label = { Text("السعر (ج.م)") },
+                                                singleLine = true,
+                                                modifier = Modifier.width(120.dp).testTag("inline_price_${req.id}")
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    val p = curPrice.toIntOrNull() ?: 650
+                                                    val idx = requests.indexOfFirst { it.id == req.id }
+                                                    if (idx >= 0) {
+                                                        requests[idx] = req.copy(status = "QUOTED", quotedPriceEgp = p, quotedCondition = curCondition)
+                                                    }
+                                                    catalogStore.addSaleRevenue((p * 0.1).toInt().coerceAtLeast(35))
+                                                    onNotify("تم إرسال عرض السعر (${formatMerchantMoney(p, currencyCode)} - $curCondition) للورشة فوراً ✓")
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.weight(1f).height(52.dp).testTag("merchant_available_${req.id}")
+                                            ) {
+                                                Text("إرسال عرض السعر", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val idx = requests.indexOfFirst { it.id == req.id }
+                                                if (idx >= 0) requests[idx] = req.copy(status = "UNAVAILABLE")
+                                                onNotify("تم تسجيل القطعة غير متوفرة وإبلاغ الورشة.")
+                                            },
+                                            border = BorderStroke(1.dp, EmergencyRed.copy(alpha = 0.5f)),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("merchant_unavailable_${req.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("غير متوفر بالمخزن", color = EmergencyRed, fontWeight = FontWeight.Bold)
+                                        }
+                                    } else if (req.status == "QUOTED") {
+                                        Surface(
+                                            color = RouteEmeraldSoft,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "عرضك المرسل: ${formatMerchantMoney(req.quotedPriceEgp ?: 0, currencyCode)} • ${req.quotedCondition} — جاري التوصيل للورشة",
+                                                color = RouteEmeraldDark,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    }
-
-    if (quoteTarget != null) {
-        val target = quoteTarget!!
-        var priceText by remember { mutableStateOf("850") }
-        var condition by remember { mutableStateOf(if (isEnglish) "OEM Original" else "أصلي") }
-        AlertDialog(
-            onDismissRequest = { quoteTarget = null },
-            title = {
-                Text(
-                    text = if (isEnglish) "Send Price Quote" else "إرسال تسعيرة للقطعة",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${target.partName} — ${target.carModel}", style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it.filter(Char::isDigit) },
-                        label = { Text(if (isEnglish) "Price (EGP)" else "السعر بالجنيه المصري (EGP)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("merchant_quote_price_input")
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            if (isEnglish) "OEM Original" else "أصلي",
-                            if (isEnglish) "Imported Used" else "استيراد"
-                        ).forEach { opt ->
-                            FilterChip(
-                                selected = condition == opt,
-                                onClick = { condition = opt },
-                                label = { Text(opt) }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val price = priceText.toIntOrNull() ?: 850
-                        val idx = requests.indexOfFirst { it.id == target.id }
-                        if (idx >= 0) {
-                            requests[idx] = target.copy(
-                                status = "QUOTED",
-                                quotedPriceEgp = price,
-                                quotedCondition = condition
-                            )
-                        }
-                        quoteTarget = null
-                        onNotify(
-                            if (isEnglish) "Quote sent: ${formatMoney(price, currencyCode)} ($condition)"
-                            else "تم إرسال عرضك (${formatMoney(price, currencyCode)} - $condition) للورشة فوراً."
-                        )
-                    },
-                    modifier = Modifier.testTag("merchant_send_quote_button")
-                ) {
-                    Text(if (isEnglish) "Send Quote" else "إرسال العرض")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { quoteTarget = null }) {
-                    Text(if (isEnglish) "Cancel" else "إلغاء")
-                }
-            }
-        )
     }
 }

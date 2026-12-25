@@ -63,7 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.AuthScreen
+import com.example.auth.OnboardingFlow
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.core.configureAppCheck
@@ -74,12 +74,11 @@ import com.example.data.NagdaRepository
 import com.example.data.UiState
 import com.example.ui.NagdaViewModel
 import com.example.ui.components.ActiveEditionTopBar
-import com.example.ui.components.EditionSwitcherSheet
 import com.example.ui.screens.ChatInboxScreen
 import com.example.ui.screens.ControlPanelScreen
 import com.example.ui.screens.CustomerSosScreen
-import com.example.ui.screens.GarageHubScreen
 import com.example.ui.screens.MerchantPosScreen
+import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.TechnicianProScreen
 import com.example.ui.theme.NagdaEgyptTheme
 import com.google.firebase.Firebase
@@ -99,22 +98,22 @@ private fun tabsForEdition(edition: AppEdition): List<NagdaTab> = when (edition)
     AppEdition.CUSTOMER -> listOf(
         NagdaTab("sos", "الاستغاثة", "SOS", Icons.Rounded.Emergency, Icons.Outlined.Emergency, "nav_customer"),
         NagdaTab("chat", "المحادثات", "Chat", Icons.Rounded.Chat, Icons.Outlined.Chat, "nav_chat"),
-        NagdaTab("garage", "سياراتي", "Garage", Icons.Rounded.DirectionsCar, Icons.Outlined.DirectionsCar, "nav_garage")
+        NagdaTab("garage", "ملفي وسياراتي", "Profile", Icons.Rounded.DirectionsCar, Icons.Outlined.DirectionsCar, "nav_garage")
     )
     AppEdition.TECHNICIAN -> listOf(
         NagdaTab("tech", "الطلبات", "Jobs", Icons.Rounded.Build, Icons.Outlined.Build, "nav_technician"),
         NagdaTab("chat", "المحادثات", "Chat", Icons.Rounded.Chat, Icons.Outlined.Chat, "nav_chat"),
-        NagdaTab("garage", "حسابي", "Account", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "nav_garage")
+        NagdaTab("garage", "الملف الشخصي", "Profile", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "nav_garage")
     )
     AppEdition.MERCHANT -> listOf(
         NagdaTab("merchant", "الطلبات", "POS", Icons.Rounded.Inventory2, Icons.Outlined.Inventory2, "nav_merchant"),
         NagdaTab("chat", "المحادثات", "Chat", Icons.Rounded.Chat, Icons.Outlined.Chat, "nav_chat"),
-        NagdaTab("garage", "المتجر", "Shop", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "nav_garage")
+        NagdaTab("garage", "ملف المتجر", "Profile", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "nav_garage")
     )
     AppEdition.ADMIN -> listOf(
         NagdaTab("ops", "العمليات", "Ops", Icons.Rounded.Radar, Icons.Outlined.Radar, "nav_control"),
         NagdaTab("chat", "المحادثات", "Chat", Icons.Rounded.Chat, Icons.Outlined.Chat, "nav_chat"),
-        NagdaTab("garage", "الشركاء", "Partners", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "nav_garage")
+        NagdaTab("garage", "الملف الشخصي", "Profile", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "nav_garage")
     )
 }
 
@@ -126,15 +125,18 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
 
         // STEP 2: Enable Edge-to-Edge layout and render Compose UI.
+        val openAdminFromDeepLink = intent?.data?.let { uri ->
+            uri.scheme == "https" && uri.host == "admin.nagda-egypt.com"
+        } ?: false
         enableEdgeToEdge()
         setContent {
-            NagdaAppRoot()
+            NagdaAppRoot(openAdminFromDeepLink = openAdminFromDeepLink)
         }
     }
 }
 
 @Composable
-private fun NagdaAppRoot() {
+private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
     val context = LocalContext.current
     val prefs = remember(context) {
         context.applicationContext.getSharedPreferences("nagda_session_prefs", Context.MODE_PRIVATE)
@@ -142,10 +144,20 @@ private fun NagdaAppRoot() {
     val auth = remember { Firebase.auth }
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     var isGuestMode by remember {
-        mutableStateOf(prefs.getBoolean("guest_mode_enabled", false))
+        mutableStateOf(
+            openAdminFromDeepLink ||
+                prefs.getBoolean("guest_mode_enabled", false) ||
+                prefs.getBoolean("onboarding_completed", false)
+        )
+    }
+    var verifiedContact by remember {
+        mutableStateOf(prefs.getString("verified_contact", "") ?: "")
     }
     var selectedEdition by remember {
-        mutableStateOf(AppEdition.fromKey(prefs.getString("selected_app_edition", AppEdition.CUSTOMER.roleKey)))
+        mutableStateOf(
+            if (openAdminFromDeepLink) AppEdition.ADMIN
+            else AppEdition.fromKey(prefs.getString("selected_app_edition", AppEdition.CUSTOMER.roleKey))
+        )
     }
     var isDarkMono by remember {
         mutableStateOf(prefs.getBoolean("mono_dark_enabled", false))
@@ -209,8 +221,8 @@ private fun NagdaAppRoot() {
                             onToggleDarkMono = ::toggleDarkMono,
                             onToggleLanguage = ::toggleLanguage,
                             onToggleCurrency = ::toggleCurrency,
-                            onEditionChanged = ::persistEdition,
-                            userDisplayName = user.displayName ?: "عضو نجدة إيجيبت",
+                            onSwitchEdition = ::persistEdition,
+                            userDisplayName = user.displayName ?: "عضو نجدة مصر",
                             userEmail = user.email ?: "",
                             onExitGuest = {}
                         )
@@ -228,39 +240,38 @@ private fun NagdaAppRoot() {
                             onToggleDarkMono = ::toggleDarkMono,
                             onToggleLanguage = ::toggleLanguage,
                             onToggleCurrency = ::toggleCurrency,
-                            onEditionChanged = ::persistEdition,
+                            onSwitchEdition = ::persistEdition,
                             userDisplayName = when (selectedEdition) {
-                                AppEdition.TECHNICIAN -> "فني ورشة (ضيف)"
-                                AppEdition.MERCHANT -> "تاجر قطع غيار (ضيف)"
-                                AppEdition.ADMIN -> "مشرف عمليات (ضيف)"
-                                AppEdition.CUSTOMER -> "عميل ضيف"
+                                AppEdition.TECHNICIAN -> "فني وصنايعي معتمد"
+                                AppEdition.MERCHANT -> "تاجر قطع غيار"
+                                AppEdition.ADMIN -> "م. محمد فارس"
+                                AppEdition.CUSTOMER -> "عميل نجدة مصر"
                             },
-                            userEmail = "",
+                            userEmail = verifiedContact,
                             onExitGuest = {
                                 isGuestMode = false
-                                prefs.edit().putBoolean("guest_mode_enabled", false).apply()
+                                verifiedContact = ""
+                                prefs.edit()
+                                    .putBoolean("guest_mode_enabled", false)
+                                    .putBoolean("onboarding_completed", false)
+                                    .remove("verified_contact")
+                                    .apply()
                             }
                         )
                     }
                 }
                 else -> {
-                    AuthScreen(
+                    OnboardingFlow(
                         initialEdition = selectedEdition,
-                        isDarkMono = isDarkMono,
-                        isEnglish = isEnglish,
-                        onToggleDarkMono = ::toggleDarkMono,
-                        onToggleLanguage = ::toggleLanguage,
-                        onSelectEdition = ::persistEdition,
-                        onAuthSuccess = { edition ->
+                        onCompleted = { edition, contact ->
                             persistEdition(edition)
-                            currentUser = auth.currentUser
-                            isGuestMode = false
-                            prefs.edit().putBoolean("guest_mode_enabled", false).apply()
-                        },
-                        onContinueAsGuest = { edition ->
-                            persistEdition(edition)
+                            verifiedContact = contact
                             isGuestMode = true
-                            prefs.edit().putBoolean("guest_mode_enabled", true).apply()
+                            prefs.edit()
+                                .putBoolean("onboarding_completed", true)
+                                .putBoolean("guest_mode_enabled", true)
+                                .putString("verified_contact", contact)
+                                .apply()
                         }
                     )
                 }
@@ -280,7 +291,7 @@ private fun NagdaMainShell(
     onToggleDarkMono: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleCurrency: () -> Unit,
-    onEditionChanged: (AppEdition) -> Unit,
+    onSwitchEdition: (AppEdition) -> Unit,
     userDisplayName: String,
     userEmail: String,
     onExitGuest: () -> Unit
@@ -316,6 +327,7 @@ private fun NagdaMainShell(
     val selectedDistrict by viewModel.selectedDistrict.collectAsStateWithLifecycle()
     val diagnosisState by viewModel.diagnosisState.collectAsStateWithLifecycle()
     val marketingDraftState by viewModel.marketingDraftState.collectAsStateWithLifecycle()
+    val optimizationState by viewModel.optimizationState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
@@ -325,7 +337,6 @@ private fun NagdaMainShell(
     }
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
-    var showEditionSwitcher by remember { mutableStateOf(false) }
 
     val tabs = remember(edition) { tabsForEdition(edition) }
     val safeTabIndex = currentTab.coerceIn(0, tabs.lastIndex)
@@ -436,8 +447,7 @@ private fun NagdaMainShell(
                         currencyCode = currencyCode,
                         onToggleDarkMono = onToggleDarkMono,
                         onToggleLanguage = onToggleLanguage,
-                        onToggleCurrency = onToggleCurrency,
-                        onSwitchEdition = { showEditionSwitcher = true }
+                        onToggleCurrency = onToggleCurrency
                     )
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -463,12 +473,17 @@ private fun NagdaMainShell(
                                 sosRequests = sosRequests,
                                 chatMessages = chatMessages,
                                 transactions = transactions,
+                                onAcceptSos = { req ->
+                                    viewModel.acceptSosRequestAsTechnician(req, profile?.displayName ?: userDisplayName)
+                                },
+                                onVerifyQr = viewModel::verifyArrivalQr,
                                 onVerifyOtp = viewModel::verifyArrivalOtp,
                                 onCompleteJob = viewModel::completeSosJob,
                                 onSendChat = { reqId, text -> viewModel.sendProtectedChat(reqId, "TECHNICIAN", text) },
                                 onUploadKyc = viewModel::updateKycSubmitted,
                                 onSelectTier = viewModel::selectSubscriptionTier,
                                 onTopUpWallet = viewModel::topUpWallet,
+                                onWithdrawWallet = viewModel::withdrawWallet,
                                 onNotify = viewModel::notifyMessage
                             )
                             "merchant" -> MerchantPosScreen(
@@ -482,10 +497,15 @@ private fun NagdaMainShell(
                                 chatMessages = chatMessages,
                                 campaigns = campaigns,
                                 marketingDraftState = marketingDraftState,
-                                onGenerateMarketing = viewModel::generateMarketingContent,
+                                optimizationState = optimizationState,
+                                onGenerateMarketing = { topic, platform, district, mode, audience, budget ->
+                                    viewModel.generateMarketingContent(topic, platform, district, mode, audience, budget)
+                                },
+                                onOptimizeCampaign = viewModel::optimizeCampaign,
                                 onUpdateCampaignStatus = viewModel::updateCampaignStatus,
                                 onReassignTicket = viewModel::reassignTicket,
-                                onFlagIncident = viewModel::flagDelayedIncident
+                                onFlagIncident = viewModel::flagDelayedIncident,
+                                onNotify = viewModel::notifyMessage
                             )
                             "chat" -> ChatInboxScreen(
                                 edition = edition,
@@ -493,13 +513,16 @@ private fun NagdaMainShell(
                                 chatMessages = chatMessages,
                                 onSendChat = { reqId, role, text -> viewModel.sendProtectedChat(reqId, role, text) }
                             )
-                            "garage" -> GarageHubScreen(
+                            "garage" -> ProfileScreen(
+                                edition = edition,
                                 userDisplayName = profile?.displayName ?: userDisplayName,
-                                userEmail = userEmail,
+                                userContact = profile?.phone?.takeIf { it.isNotBlank() } ?: userEmail,
                                 isGuestMode = isGuestMode,
                                 vehicles = vehicles,
                                 sosRequests = sosRequests,
+                                onSaveProfileIdentity = viewModel::updateProfileIdentity,
                                 onAddVehicle = viewModel::addVehicle,
+                                onUpdateVehicle = viewModel::updateVehicle,
                                 onDeleteVehicle = viewModel::deleteVehicle,
                                 onLinkGoogle = {
                                     onGoogleSignInClicked(
@@ -516,29 +539,24 @@ private fun NagdaMainShell(
                                     if (isGuestMode) onExitGuest()
                                     else signOutUser(credentialManager, scope)
                                 },
-                                onNotify = viewModel::notifyMessage
+                                onNotify = viewModel::notifyMessage,
+                                onOpenControlPanel = {
+                                    onSwitchEdition(AppEdition.ADMIN)
+                                    currentTab = 0
+                                    viewModel.notifyMessage("تم فتح رابط لوحة التحكم المركزية.")
+                                },
+                                onQuickWalletAction = { isWithdraw, methodLabel ->
+                                    if (isWithdraw) {
+                                        viewModel.withdrawWallet(500L, methodLabel)
+                                    } else {
+                                        viewModel.topUpWallet(500L)
+                                    }
+                                }
                             )
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showEditionSwitcher) {
-        EditionSwitcherSheet(
-            currentEdition = edition,
-            isEnglish = isEnglish,
-            onSelectEdition = { next ->
-                onEditionChanged(next)
-                val allowedFirestoreRole = if (next == AppEdition.MERCHANT) "TECHNICIAN" else next.roleKey
-                viewModel.updatePreferredRole(allowedFirestoreRole)
-                currentTab = 0
-                viewModel.notifyMessage(
-                    if (isEnglish) "Switched to ${next.titleEn}" else "تم التحويل إلى ${next.titleAr}"
-                )
-            },
-            onDismiss = { showEditionSwitcher = false }
-        )
     }
 }

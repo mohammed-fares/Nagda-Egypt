@@ -126,7 +126,7 @@ fun GarageHubScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = RescueAmber, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isGuestMode) "تبديل" else "خروج", color = Color.White)
+                            Text("خروج", color = Color.White)
                         }
                     }
                     if (isGuestMode) {

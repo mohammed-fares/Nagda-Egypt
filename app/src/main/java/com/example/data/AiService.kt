@@ -187,15 +187,25 @@ class NagdaAiService {
     suspend fun generateMarketingCampaign(
         topic: String,
         platform: String,
-        targetDistrict: String
+        targetDistrict: String,
+        preferredMode: CampaignType? = null,
+        targetAudience: String = "أصحاب السيارات الخاصة",
+        budgetEgp: Int = 500
     ): AiMarketingDraft {
+        val modeHint = when (preferredMode) {
+            CampaignType.PAID -> "إعلان ممول مدفوع (PAID) بميزانية $budgetEgp ج.م"
+            CampaignType.ORGANIC -> "نشر مجاني غير مدفوع (ORGANIC) لزيادة الانتشار الطبيعي والبحث"
+            null -> "صنّف تلقائياً هل الأفضل أن يكون المحتوى مجانياً توعوياً (ORGANIC) أم إعلاناً ممولاً جغرافياً (PAID)"
+        }
         val prompt = """
-            أنت مدير التسويق الذكي في «استوديو نجدة إيجيبت» لخدمات إنقاذ السيارات السريع بالقاهرة الكبرى.
-            أنشئ محتوى تسويقي احترافي باللهجة المصرية الجذابة والمناسبة للسوق المصري.
-            الموضوع: $topic
-            المنصة: $platform
-            المنطقة المستهدفة: $targetDistrict
-            صنّف تلقائياً هل الأفضل أن يكون المحتوى مجانياً توعوياً (ORGANIC) مثل نصائح الصيانة والقصص الواقعية، أم إعلاناً ممولاً جغرافياً (PAID) مثل عروض الاستغاثة السريعة والاستهداف المكاني، مع اقتراح أفضل وقت نشر في ذروة زحام القاهرة.
+            أنت مدير التسويق والإعلانات الذاتي في «استوديو نجدة مصر» لخدمات إنقاذ السيارات السريع بالقاهرة الكبرى.
+            أنشئ خطة ومحتوى تسويقي احترافي باللهجة المصرية الجذابة والمناسبة للسوق المصري.
+            - الموضوع / العرض: $topic
+            - المنصة: $platform
+            - المنطقة المستهدفة: $targetDistrict
+            - الفئة المستهدفة: $targetAudience
+            - نوع الحملة المطلوب: $modeHint
+            اقترح أفضل وقت نشر في ذروة زحام القاهرة وتقديراً واقعياً للعائد وتكلفة الاستحواذ بالجنيه المصري.
         """.trimIndent()
 
         val rawJson = runWithFallback(primaryMarketingModel, fallbackMarketingModel) { model ->
@@ -209,17 +219,203 @@ class NagdaAiService {
         if (rawJson.isBlank()) throw IllegalStateException("لم يتم توليد الحملة التسويقية.")
 
         val json = JSONObject(rawJson)
-        val rawType = json.optString("campaignType", "ORGANIC")
-        val type = if (rawType == "PAID") CampaignType.PAID else CampaignType.ORGANIC
+        val rawType = json.optString("campaignType", preferredMode?.name ?: "ORGANIC")
+        val type = preferredMode ?: if (rawType == "PAID") CampaignType.PAID else CampaignType.ORGANIC
 
         return AiMarketingDraft(
             campaignType = type,
             copyText = json.getString("copyText"),
             reelScript = json.optString("reelScript", ""),
-            ctaText = json.optString("ctaText", "اطلب نجدة إيجيبت الآن"),
+            ctaText = json.optString("ctaText", "اطلب نجدة مصر الآن"),
             estimatedRoiTag = json.optString("estimatedRoiTag", "وصول محلي مرتفع"),
             publishSlot = json.optString("publishSlot", "5:30 مساءً - ذروة الخروج"),
             classificationReason = json.optString("classificationReason", "")
         )
     }
+
+    private val optimizeSchema = Schema.obj(
+        properties = mapOf(
+            "headline" to Schema.string(description = "عنوان خطة التحسين"),
+            "audienceAdvice" to Schema.string(description = "تحسين الفئة المستهدفة والمناطق"),
+            "budgetAndBidAdvice" to Schema.string(description = "توصية الميزانية وتقسيم الصرف أو النشر المجاني"),
+            "creativeFix" to Schema.string(description = "تعديل مقترح على النص أو الفيديو لرفع التحويل"),
+            "expectedLift" to Schema.string(description = "التحسن المتوقع في الوصول أو الطلبات")
+        )
+    )
+
+    private val primaryOptimizeModel by lazy {
+        buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, optimizeSchema)
+    }
+
+    private val fallbackOptimizeModel by lazy {
+        buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, optimizeSchema)
+    }
+
+    suspend fun optimizeCampaignStrategy(
+        campaign: MarketingCampaign,
+        performanceNotes: String
+    ): MarketingOptimizationAdvice {
+        val prompt = """
+            أنت محرك تحسين حملات تسويق وإعلانات ذاتي لمنصة «نجدة مصر».
+            حلل هذه الحملة واقترح تحسينات عملية فورية باللغة العربية (واضحة ومختصرة):
+            - النوع: ${if (campaign.typeEnum == CampaignType.PAID) "إعلان ممول مدفوع" else "محتوى مجاني غير مدفوع"}
+            - المنصة: ${campaign.platform}
+            - المنطقة: ${campaign.targetDistrict}
+            - النص الحالي: ${campaign.copyText}
+            - الحالة الحالية: ${campaign.statusEnum.labelAr}
+            - ملاحظات الأداء والهدف: $performanceNotes
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryOptimizeModel, fallbackOptimizeModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        if (rawJson.isBlank()) throw IllegalStateException("لم يُرجع الذكاء الاصطناعي خطة تحسين.")
+        val json = JSONObject(rawJson)
+        return MarketingOptimizationAdvice(
+            campaignId = campaign.id,
+            headline = json.optString("headline", "توصية تحسين الأداء"),
+            audienceAdvice = json.optString("audienceAdvice", "وسّع نطاق الاستهداف للمحاور المرورية الرئيسية."),
+            budgetAndBidAdvice = json.optString("budgetAndBidAdvice", "ركز النشر في أوقات الذروة المسائية."),
+            creativeFix = json.optString("creativeFix", "أضف عرض الاستجابة خلال 10 دقائق في أول سطر."),
+            expectedLift = json.optString("expectedLift", "+25% طلبات محتملة")
+        )
+    }
+
+    private val catalogImportSchema = Schema.obj(
+        properties = mapOf(
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "name" to Schema.string(description = "اسم قطعة الغيار بالعربية"),
+                        "category" to Schema.enumeration(
+                            values = listOf("كهرباء وبطاريات", "ميكانيكا وعفشة", "فلاتر وزيوت", "فرامل"),
+                            description = "التصنيف المناسب"
+                        ),
+                        "compatibleCars" to Schema.string(description = "السيارات المتوافقة"),
+                        "oemCode" to Schema.string(description = "كود القطعة إن وجد"),
+                        "priceEgp" to Schema.integer(description = "السعر بالجنيه المصري"),
+                        "stockQty" to Schema.integer(description = "الكمية المتاحة"),
+                        "condition" to Schema.enumeration(
+                            values = listOf("جديد", "استيراد"),
+                            description = "حالة القطعة"
+                        ),
+                        "functionLocationAr" to Schema.string(description = "وظيفة القطعة وموقعها الدقيق في السيارة"),
+                        "suggestedPriceEgp" to Schema.integer(description = "السعر السوقي المقترح بالجنيه المصري")
+                    )
+                )
+            )
+        )
+    )
+
+    private val primaryCatalogModel by lazy {
+        buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, catalogImportSchema)
+    }
+
+    private val fallbackCatalogModel by lazy {
+        buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, catalogImportSchema)
+    }
+
+    suspend fun analyzeCatalogUpload(
+        rawText: String,
+        catalogImage: Bitmap?
+    ): List<MerchantCatalogItem> {
+        val prompt = buildString {
+            appendLine("أنت محرك المخزن الذكي والتعرف البصري على قطع غيار السيارات في تطبيق «نجدة مصر».")
+            appendLine("استخرج كافة قطع الغيار والأسعار والكميات، وحدد وظيفة كل قطعة وموقعها الدقيق في السيارة، واقترح السعر السوقي المناسب بالجنيه المصري.")
+            if (rawText.isNotBlank()) {
+                appendLine("نص القائمة / الملف المرفوع:")
+                appendLine(rawText.take(4000))
+            }
+            if (catalogImage != null) {
+                appendLine("توجد صورة كتالوج أو فاتورة مرفقة؛ حللها بدقة واستخرج الأصناف.")
+            }
+        }
+        val input = content {
+            catalogImage?.let { image(it) }
+            text(prompt)
+        }
+        val rawJson = runWithFallback(primaryCatalogModel, fallbackCatalogModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(input).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (rawJson.isBlank()) throw IllegalStateException("لم يتم استخراج أصناف من الملف.")
+        val arr = JSONObject(rawJson).optJSONArray("items") ?: return emptyList()
+        val now = System.currentTimeMillis()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name").trim()
+            if (name.isEmpty()) return@mapNotNull null
+            MerchantCatalogItem(
+                id = "ai_${now}_$i",
+                name = name,
+                category = o.optString("category", "ميكانيكا وعفشة"),
+                compatibleCars = o.optString("compatibleCars", "متعدد الموديلات"),
+                oemCode = o.optString("oemCode", "OEM-AI-${100 + i}"),
+                priceEgp = o.optInt("priceEgp", 500).coerceAtLeast(1),
+                stockQty = o.optInt("stockQty", 4).coerceAtLeast(1),
+                condition = o.optString("condition", "جديد"),
+                functionLocationAr = o.optString("functionLocationAr", "تم التحليل تلقائياً عبر الذكاء الاصطناعي"),
+                suggestedPriceEgp = o.optInt("suggestedPriceEgp", o.optInt("priceEgp", 500))
+            )
+        }
+    }
+
+    private val autoReplySchema = Schema.obj(
+        properties = mapOf(
+            "replyText" to Schema.string(description = "رد فوري مهذب ومختصر باللهجة المصرية يتضمن التوافر والسعر وموقع القطعة")
+        )
+    )
+
+    private val primaryAutoReplyModel by lazy {
+        buildModel("gemini-4-hydrogen", ThinkingLevel.MINIMAL, autoReplySchema)
+    }
+
+    private val fallbackAutoReplyModel by lazy {
+        buildModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, autoReplySchema)
+    }
+
+    suspend fun generateMerchantAutoReply(
+        question: String,
+        inventory: List<MerchantCatalogItem>
+    ): String {
+        val invSummary = inventory.take(15).joinToString("\n") {
+            "- ${it.name} (${it.compatibleCars}) | ${it.priceEgp} ج.م | متوفر: ${it.stockQty} | الحالة: ${it.condition} | ${it.functionLocationAr}"
+        }
+        val prompt = """
+            أنت وكيل الرد التلقائي (24/7) لمتجر قطع غيار سيارات معتمد في «نجدة مصر».
+            أجب على سؤال الفني أو العميل بناءً فقط على المخزن التالي وباللهجة المصرية المهذبة:
+            المخزن الحالي:
+            $invSummary
+
+            السؤال الوارد:
+            $question
+        """.trimIndent()
+        val rawJson = runWithFallback(primaryAutoReplyModel, fallbackAutoReplyModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        return JSONObject(rawJson).optString("replyText", "أهلاً بحضرتك! جاري مراجعة توافر القطعة وإرسال السعر فوراً.")
+    }
 }
+
+data class MarketingOptimizationAdvice(
+    val campaignId: String,
+    val headline: String,
+    val audienceAdvice: String,
+    val budgetAndBidAdvice: String,
+    val creativeFix: String,
+    val expectedLift: String
+)
+
+

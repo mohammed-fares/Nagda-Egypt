@@ -21,14 +21,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -204,7 +201,6 @@ fun ActiveEditionTopBar(
     onToggleDarkMono: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleCurrency: () -> Unit,
-    onSwitchEdition: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -239,17 +235,13 @@ fun ActiveEditionTopBar(
                     }
                     Column {
                         Text(
-                            text = if (isEnglish) "Nagda Egypt" else "نجدة إيجيبت",
+                            text = if (isEnglish) "Nagda Egypt" else "نجدة مصر",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (isGuestMode) {
-                                if (isEnglish) "Guest • Local" else "ضيف • محلي"
-                            } else {
-                                if (isEnglish) "Cloud Synced" else "سحابي موثّق"
-                            },
+                            text = if (isEnglish) "Smart Roadside Help" else "مساعدة الطريق الذكية",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -258,11 +250,11 @@ fun ActiveEditionTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     // Currency toggle pill
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = Color.Transparent,
                         shape = RoundedCornerShape(50.dp),
                         modifier = Modifier
                             .clickable(onClick = onToggleCurrency)
@@ -273,13 +265,13 @@ fun ActiveEditionTopBar(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                         )
                     }
 
                     // Bilingual toggle pill
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = Color.Transparent,
                         shape = RoundedCornerShape(50.dp),
                         modifier = Modifier
                             .clickable(onClick = onToggleLanguage)
@@ -290,14 +282,14 @@ fun ActiveEditionTopBar(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                         )
                     }
 
-                    // Light / Dark Monochrome toggle
+                    // Light / Dark Monochrome toggle (full 48dp touch target)
                     IconButton(
                         onClick = onToggleDarkMono,
-                        modifier = Modifier.size(40.dp).testTag("toggle_monochrome_theme_button")
+                        modifier = Modifier.testTag("toggle_monochrome_theme_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Contrast,
@@ -307,83 +299,23 @@ fun ActiveEditionTopBar(
                         )
                     }
 
-                    // Edition switcher chip
+                    // Static active edition badge
                     Surface(
                         color = MaterialTheme.colorScheme.primary,
                         shape = RoundedCornerShape(50.dp),
-                        modifier = Modifier
-                            .clickable(onClick = onSwitchEdition)
-                            .testTag("switch_edition_button")
+                        modifier = Modifier.testTag("active_edition_badge")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = if (isEnglish) edition.shortTitleEn else edition.shortTitleAr,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "تبديل النسخة",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Text(
+                            text = if (isEnglish) edition.shortTitleEn else edition.shortTitleAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun EditionSwitcherSheet(
-    currentEdition: AppEdition,
-    isEnglish: Boolean = false,
-    onSelectEdition: (AppEdition) -> Unit,
-    onDismiss: () -> Unit
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = if (isEnglish) "Switch App Edition" else "اختر نسخة المنظومة",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold
-            )
-            Text(
-                text = if (isEnglish) {
-                    "Unified Gateway • Isolated role modules (Monochrome System)"
-                } else {
-                    "بوابة موحدة وتطبيقات مستقلة بالكامل بالأبيض والأسود وتدرجات الرمادي."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            AppEdition.entries.forEach { edition ->
-                EditionOptionCard(
-                    edition = edition,
-                    selected = edition == currentEdition,
-                    isEnglish = isEnglish,
-                    onClick = {
-                        onSelectEdition(edition)
-                        onDismiss()
-                    }
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
         }
     }
 }

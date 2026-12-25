@@ -98,6 +98,8 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     override suspend fun updateProfileFields(
+        displayName: String?,
+        phone: String?,
         district: String?,
         preferredRole: String?,
         kycStatus: String?,
@@ -113,6 +115,8 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             val updates = mutableMapOf<String, Any>(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { updates["displayName"] = it.take(80) }
+            phone?.trim()?.let { updates["phone"] = it.take(30) }
             district?.let { updates["district"] = it.take(80) }
             preferredRole?.let { updates["preferredRole"] = it }
             kycStatus?.let { updates["kycStatus"] = it }
@@ -173,6 +177,39 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateVehicle(
+        vehicleId: String,
+        brand: String,
+        model: String,
+        year: Long,
+        fuelType: String,
+        plateNumber: String,
+        color: String?
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/vehicles/$vehicleId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("vehicles").document(vehicleId)
+            docPath = docRef.path
+            val updates = mutableMapOf<String, Any>(
+                "brand" to brand.trim().take(50),
+                "model" to model.trim().take(60),
+                "year" to year.coerceIn(1970L, 2030L),
+                "fuelType" to fuelType,
+                "plateNumber" to plateNumber.trim().take(30),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            color?.trim()?.takeIf { it.isNotEmpty() }?.let { updates["color"] = it.take(40) }
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
