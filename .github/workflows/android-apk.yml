@@ -44,7 +44,8 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          # Android 37.0 is published on the Canary channel with a minor-version suffix.
+          "$SDKMANAGER" --channel=3 --install "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
 
       - name: Configure Firebase for the verified Android app
         env:
