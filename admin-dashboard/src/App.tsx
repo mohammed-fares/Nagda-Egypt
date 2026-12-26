@@ -108,7 +108,7 @@ export default function App() {
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark small">N</div><div><b>NAGDA EGYPT</b><span>ADMIN CONSOLE</span></div></div>
-      <div className="side-caption">مساحة العمل</div>{nav.map((item) => { const Icon = item.icon; return <button key={item.id} className={"nav-item " + (section === item.id ? "selected" : "")} onClick={() => setSection(item.id)}><Icon size={18}/><span>{item.label}</span></button>; })}
+      <div className="side-caption">مساحة العمل</div>{nav.map((item) => { const Icon = item.icon; return <button type="button" key={item.id} className={"nav-item " + (section === item.id ? "selected" : "")} onClick={() => setSection(item.id)}><Icon size={18}/><span>{item.label}</span></button>; })}
       <div className="sidebar-bottom"><div className="admin-chip"><ShieldCheck size={18}/><span><b>مسؤول معتمد</b><small>{user.email}</small></span></div><button type="button" className="nav-item logout" onClick={() => signOut(auth)}><LogOut size={18}/> تسجيل الخروج</button></div>
     </aside>
     <main className="main-area"><header className="topbar"><div><p className="eyebrow">مركز التحكم التشغيلي</p><h1>{nav.find((n) => n.id === section)?.label}</h1></div><div className="top-actions"><span className="live-pill"><i/> اتصال مباشر</span><button type="button" className="icon-button" title="التنبيهات"><Bell size={18}/></button><div className="avatar">A</div></div></header>
@@ -134,6 +134,6 @@ export default function App() {
 type StatProps = Readonly<{ icon: typeof Activity; label: string; value: number; tone: string }>;
 function Stat({icon: Icon,label,value,tone}: StatProps) { return <div className="stat-card"><div className={"stat-icon "+tone}><Icon size={20}/></div><div><span>{label}</span><strong>{value.toLocaleString("ar-EG")}</strong></div></div>; }
 type PanelTitleProps = Readonly<{ title: string; sub: string; action?: string; onAction?: () => void }>;
-function PanelTitle({title,sub,action,onAction}: PanelTitleProps) { return <div className="panel-title"><div><h2>{title}</h2><p>{sub}</p></div>{action && <button className="text-button" onClick={onAction}>{action}</button>}</div>; }
+function PanelTitle({title,sub,action,onAction}: PanelTitleProps) { return <div className="panel-title"><div><h2>{title}</h2><p>{sub}</p></div>{action && <button type="button" className="text-button" onClick={onAction}>{action}</button>}</div>; }
 type TicketListProps = Readonly<{ tickets: Ticket[] }>;
 function TicketList({tickets}: TicketListProps) { return <div className="ticket-list">{tickets.length ? tickets.map((t) => <div className="ticket-row" key={t.id}><div className="ticket-icon"><CircleHelp size={18}/></div><div className="ticket-info"><b>بلاغ #{t.id.slice(-6)} · {String(t.district || t.location?.district || "منطقة غير محددة")}</b><small>{String(t.faultCategory || t.description || "طلب نجدة")} · {fmtDate(t.createdAt)}</small></div><span className={"tag "+(String(t.status).includes("SEARCH")?"pending":"")}>{String(t.status || "—")}</span></div>) : <div className="empty-state">لا توجد بلاغات في البيانات المحمّلة حاليًا.</div>}</div>; }
