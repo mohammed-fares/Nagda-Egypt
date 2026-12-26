@@ -20,7 +20,7 @@ const nav: { id: Section; label: string; icon: typeof Activity }[] = [
 ];
 
 type LoginProps = Readonly<{ onLogin: (email: string, password: string) => void; error: string; busy: boolean }>;
-function Login({ onLogin, error, busy }: LoginProps) {
+function Login({ onLogin, error, busy }: Readonly<LoginProps>) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   return <main className="login-shell"><form className="login-card" onSubmit={(e) => { e.preventDefault(); onLogin(email, password); }}>
@@ -132,8 +132,8 @@ export default function App() {
 }
 
 type StatProps = Readonly<{ icon: typeof Activity; label: string; value: number; tone: string }>;
-function Stat({icon: Icon,label,value,tone}: StatProps) { return <div className="stat-card"><div className={"stat-icon "+tone}><Icon size={20}/></div><div><span>{label}</span><strong>{value.toLocaleString("ar-EG")}</strong></div></div>; }
+function Stat({icon: Icon,label,value,tone}: Readonly<StatProps>) { return <div className="stat-card"><div className={"stat-icon "+tone}><Icon size={20}/></div><div><span>{label}</span><strong>{value.toLocaleString("ar-EG")}</strong></div></div>; }
 type PanelTitleProps = Readonly<{ title: string; sub: string; action?: string; onAction?: () => void }>;
-function PanelTitle({title,sub,action,onAction}: PanelTitleProps) { return <div className="panel-title"><div><h2>{title}</h2><p>{sub}</p></div>{action && <button type="button" className="text-button" onClick={onAction}>{action}</button>}</div>; }
+function PanelTitle({title,sub,action,onAction}: Readonly<PanelTitleProps>) { return <div className="panel-title"><div><h2>{title}</h2><p>{sub}</p></div>{action && <button type="button" className="text-button" onClick={onAction}>{action}</button>}</div>; }
 type TicketListProps = Readonly<{ tickets: Ticket[] }>;
-function TicketList({tickets}: TicketListProps) { return <div className="ticket-list">{tickets.length ? tickets.map((t) => <div className="ticket-row" key={t.id}><div className="ticket-icon"><CircleHelp size={18}/></div><div className="ticket-info"><b>بلاغ #{t.id.slice(-6)} · {String(t.district || t.location?.district || "منطقة غير محددة")}</b><small>{String(t.faultCategory || t.description || "طلب نجدة")} · {fmtDate(t.createdAt)}</small></div><span className={"tag "+(String(t.status).includes("SEARCH")?"pending":"")}>{String(t.status || "—")}</span></div>) : <div className="empty-state">لا توجد بلاغات في البيانات المحمّلة حاليًا.</div>}</div>; }
+function TicketList({tickets}: Readonly<TicketListProps>) { return <div className="ticket-list">{tickets.length ? tickets.map((t) => <div className="ticket-row" key={t.id}><div className="ticket-icon"><CircleHelp size={18}/></div><div className="ticket-info"><b>بلاغ #{t.id.slice(-6)} · {String(t.district || t.location?.district || "منطقة غير محددة")}</b><small>{String(t.faultCategory || t.description || "طلب نجدة")} · {fmtDate(t.createdAt)}</small></div><span className={"tag "+(String(t.status).includes("SEARCH")?"pending":"")}>{String(t.status || "—")}</span></div>) : <div className="empty-state">لا توجد بلاغات في البيانات المحمّلة حاليًا.</div>}</div>; }
