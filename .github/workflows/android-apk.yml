@@ -1,0 +1,110 @@
+name: Android APK Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+
+      - name: Configure Firebase for the verified Android app
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          if not raw:
+              raise SystemExit(
+                  "Missing repository secret GOOGLE_SERVICES_JSON. "
+                  "Add the complete Firebase google-services.json after enabling "
+                  "Google Sign-In and registering the Android SHA fingerprints."
+              )
+
+          try:
+              config = json.loads(raw)
+          except json.JSONDecodeError as exc:
+              raise SystemExit(f"GOOGLE_SERVICES_JSON is not valid JSON: {exc}")
+
+          expected_project = "com-nagda-egypt"
+          expected_package = "com.aistudio.nagdaegypt.kqrzm"
+          project_id = config.get("project_info", {}).get("project_id")
+          clients = config.get("client", [])
+
+          matching = [
+              client for client in clients
+              if client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              == expected_package
+          ]
+          if project_id != expected_project or not matching:
+              raise SystemExit(
+                  "Firebase config mismatch. Expected project "
+                  f"{expected_project} and Android package {expected_package}."
+              )
+
+          oauth_clients = matching[0].get("oauth_client", [])
+          if not any(client.get("client_type") == 3 for client in oauth_clients):
+              raise SystemExit(
+                  "Firebase config has no Web OAuth client (client_type 3). "
+                  "Google Sign-In cannot compile until the correct Web client is "
+                  "configured in Firebase/Google Cloud and google-services.json "
+                  "is downloaded again."
+              )
+
+          Path("app/google-services.json").write_text(
+              json.dumps(config, indent=2) + "\n",
+              encoding="utf-8"
+          )
+          PY
+
+      - name: Build debug APK and run unit tests
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nagda-egypt-debug-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nagda-egypt-unit-test-reports-${{ github.run_number }}
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
