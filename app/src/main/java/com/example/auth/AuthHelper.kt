@@ -39,6 +39,12 @@ enum class SocialAuthProvider(
     TWITTER("twitter.com", "X (Twitter)", "X (Twitter)", "social_signin_twitter")
 }
 
+private fun googleWebClientId(context: Context): String? {
+    val resourceId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resourceId == 0) return null
+    return runCatching { context.getString(resourceId).takeIf { it.isNotBlank() } }.getOrNull()
+}
+
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
@@ -60,9 +66,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = googleWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -105,9 +109,7 @@ fun onGoogleSignInClicked(
         onAuthError("تعذر فتح نافذة تسجيل الدخول بدون Activity.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = googleWebClientId(context) ?: run {
         onAuthError("إعداد Google Sign-In غير مكتمل (default_web_client_id).")
         return
     }
