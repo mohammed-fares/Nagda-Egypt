@@ -7,9 +7,8 @@ const {
   publishToTikTokAds,
 } = require("./marketingDispatcher");
 
-admin.initializeApp();
-
 const FIREBASE_PROJECT_ID = "com-nagda-egypt";
+admin.initializeApp({ projectId: FIREBASE_PROJECT_ID });
 const INITIAL_ADMIN_EMAIL = "mf.z.hussein.pal@gmail.com";
 
 const ALLOWED_ROLES = new Set([
