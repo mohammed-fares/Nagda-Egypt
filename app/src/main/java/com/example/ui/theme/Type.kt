@@ -1,24 +1,50 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+/**
+ * Loads true optical weight axes from the bundled Cairo variable font
+ * (full Arabic + Latin + Eastern/Western numerals, wght axis 200..1000)
+ * on API 26+, with safe fallback to the resource default weight on API 24-25.
+ */
+@OptIn(ExperimentalTextApi::class)
+private fun cairoFont(fontWeight: FontWeight, axisWeight: Int): Font {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Font(
+            resId = R.font.cairo,
+            weight = fontWeight,
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(axisWeight)
+            )
+        )
+    } else {
+        Font(
+            resId = R.font.cairo,
+            weight = fontWeight
+        )
+    }
+}
+
 val CairoFontFamily = FontFamily(
-    Font(R.font.cairo, FontWeight.Thin),
-    Font(R.font.cairo, FontWeight.ExtraLight),
-    Font(R.font.cairo, FontWeight.Light),
-    Font(R.font.cairo, FontWeight.Normal),
-    Font(R.font.cairo, FontWeight.Medium),
-    Font(R.font.cairo, FontWeight.SemiBold),
-    Font(R.font.cairo, FontWeight.Bold),
-    Font(R.font.cairo, FontWeight.ExtraBold),
-    Font(R.font.cairo, FontWeight.Black)
+    cairoFont(FontWeight.Thin, 200),
+    cairoFont(FontWeight.ExtraLight, 200),
+    cairoFont(FontWeight.Light, 300),
+    cairoFont(FontWeight.Normal, 400),
+    cairoFont(FontWeight.Medium, 500),
+    cairoFont(FontWeight.SemiBold, 600),
+    cairoFont(FontWeight.Bold, 700),
+    cairoFont(FontWeight.ExtraBold, 800),
+    cairoFont(FontWeight.Black, 900)
 )
 
 /**

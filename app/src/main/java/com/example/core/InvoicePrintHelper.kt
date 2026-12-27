@@ -102,7 +102,7 @@ object InvoicePrintHelper {
                     onResult("تم إرسال الفاتورة (${invoice.invoiceNumber}) إلى مدير الطابعات / ماكينة الكاشير ✓")
                 }
             }
-            webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            webView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
         } catch (_: Exception) {
             onResult("تعذّر فتح الطابعة مباشرة، يمكنك مشاركة الفاتورة وإرسالها لتطبيق الكاشير.")
         }
@@ -185,14 +185,23 @@ object InvoicePrintHelper {
         <head>
           <meta charset="UTF-8" />
           <style>
-            body { font-family: sans-serif; color: #111; padding: 16px; font-size: 13px; }
+            @font-face {
+              font-family: "Cairo";
+              src: url("fonts/cairo-variable.ttf") format("truetype");
+              font-weight: 200 900;
+              font-style: normal;
+              font-display: swap;
+            }
+            :root { --app-font-family: "Cairo", sans-serif; }
+            html, body, table, th, td, div, p, strong { font-family: var(--app-font-family); }
+            body { color: #111; padding: 16px; font-size: 13px; }
             .header { border-bottom: 2px solid #111; padding-bottom: 10px; margin-bottom: 12px; }
-            .brand { font-size: 20px; font-weight: bold; }
+            .brand { font-size: 20px; font-weight: 800; }
             .meta { color: #444; font-size: 12px; line-height: 1.6; margin-top: 6px; }
             table { width: 100%; border-collapse: collapse; margin-top: 10px; }
             th, td { border-bottom: 1px solid #ddd; padding: 8px 6px; text-align: right; }
             th { background: #f6f7f9; }
-            .total td { font-size: 15px; font-weight: bold; border-top: 2px solid #111; background: #fbf5e6; }
+            .total td { font-size: 15px; font-weight: 800; border-top: 2px solid #111; background: #fbf5e6; }
           </style>
         </head>
         <body>

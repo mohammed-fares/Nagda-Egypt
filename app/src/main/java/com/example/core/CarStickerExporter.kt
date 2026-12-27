@@ -40,9 +40,9 @@ object CarStickerExporter {
         canvas.drawColor(Color.WHITE)
 
         val cairoBase = ResourcesCompat.getFont(context, R.font.cairo) ?: Typeface.DEFAULT
-        val cairoBold = Typeface.create(cairoBase, Typeface.BOLD)
-        val cairoExtraBold = Typeface.create(cairoBase, Typeface.BOLD)
-        val cairoMedium = Typeface.create(cairoBase, Typeface.NORMAL)
+        val cairoBold = loadCairoTypeface(context, 700, Typeface.BOLD, cairoBase)
+        val cairoExtraBold = loadCairoTypeface(context, 800, Typeface.BOLD, cairoBase)
+        val cairoMedium = loadCairoTypeface(context, 500, Typeface.NORMAL, cairoBase)
 
         val outerRect = RectF(28f, 28f, STICKER_WIDTH - 28f, STICKER_HEIGHT - 28f)
         val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -290,5 +290,29 @@ object CarStickerExporter {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, chooserTitle))
+    }
+
+    private fun loadCairoTypeface(
+        context: Context,
+        axisWeight: Int,
+        fallbackStyle: Int,
+        fallbackBase: Typeface
+    ): Typeface {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val font = android.graphics.fonts.Font.Builder(context.resources, R.font.cairo)
+                    .setWeight(axisWeight)
+                    .setFontVariationSettings("'wght' $axisWeight")
+                    .build()
+                val family = android.graphics.fonts.FontFamily.Builder(font).build()
+                Typeface.CustomFallbackBuilder(family)
+                    .setStyle(android.graphics.fonts.FontStyle(axisWeight, android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+                    .build()
+            } else {
+                Typeface.create(fallbackBase, fallbackStyle)
+            }
+        } catch (_: Exception) {
+            Typeface.create(fallbackBase, fallbackStyle)
+        }
     }
 }

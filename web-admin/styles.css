@@ -1,6 +1,13 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+@font-face {
+  font-family: "Cairo";
+  src: url("./fonts/cairo-variable.ttf") format("truetype");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
+  --app-font-family: "Cairo", sans-serif;
   --bg: #0b0c10;
   --surface: #12151c;
   --surface-2: #181c26;
@@ -25,12 +32,23 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+button,
+input,
+textarea,
+select,
+table,
+th,
+td {
+  font-family: var(--app-font-family);
+}
+
 html, body {
   margin: 0;
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Cairo', 'Inter', system-ui, sans-serif;
   line-height: 1.55;
   min-height: 100vh;
 }

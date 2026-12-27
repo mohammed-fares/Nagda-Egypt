@@ -1,4 +1,13 @@
+@font-face {
+  font-family: "Cairo";
+  src: url("./fonts/cairo-variable.ttf") format("truetype");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
+  --app-font-family: "Cairo", sans-serif;
   --bg: #f8f8f5;
   --surface: #ffffff;
   --dark: #161614;
@@ -8,7 +17,8 @@
   --border: #e5e4dc;
 }
 * { box-sizing: border-box; }
-body { margin: 0; font-family: "Cairo", "Tajawal", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.7; }
+html, body, button, input, textarea, select, table, th, td { font-family: var(--app-font-family); }
+body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.7; }
 .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
 .narrow { max-width: 680px; }
 .navbar { background: var(--dark); color: #fff; position: sticky; top: 0; z-index: 10; border-bottom: 1px solid rgba(201,164,92,0.3); }
