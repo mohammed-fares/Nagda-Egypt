@@ -22,6 +22,12 @@ const ALLOWED_ROLES = new Set([
   "REVIEWER",
   "ADMIN",
   "SUPER_ADMIN",
+  "OWNER",
+  "EXECUTIVE_MANAGER",
+  "DEPARTMENT_MANAGER",
+  "EMPLOYEE",
+  "AI_AGENT",
+  "AUDITOR",
 ]);
 
 const VALID_KYC_STATUSES = new Set([
@@ -63,32 +69,56 @@ function assertSignedIn(request) {
 function getCallerRole(auth) {
   const token = auth.token || {};
   if (
-    token.role === "SUPER_ADMIN" ||
+    token.role === "OWNER" ||
     (token.email_verified === true &&
       typeof token.email === "string" &&
       token.email.toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase())
   ) {
+    return "OWNER";
+  }
+  if (token.role === "SUPER_ADMIN") {
     return "SUPER_ADMIN";
   }
   if (token.admin === true || token.role === "ADMIN") {
     return "ADMIN";
   }
-  return typeof token.role === "string" ? token.role : "CUSTOMER";
+  return typeof token.role === "string" && ALLOWED_ROLES.has(token.role)
+    ? token.role
+    : "CUSTOMER";
 }
 
 function isCallerAdmin(auth) {
   const role = getCallerRole(auth);
-  return role === "ADMIN" || role === "SUPER_ADMIN";
+  return (
+    role === "OWNER" ||
+    role === "SUPER_ADMIN" ||
+    role === "EXECUTIVE_MANAGER" ||
+    role === "ADMIN"
+  );
 }
 
 function isCallerOps(auth) {
   const role = getCallerRole(auth);
-  return role === "OPERATIONS" || role === "ADMIN" || role === "SUPER_ADMIN";
+  return (
+    role === "OPERATIONS" ||
+    role === "DEPARTMENT_MANAGER" ||
+    role === "EXECUTIVE_MANAGER" ||
+    role === "ADMIN" ||
+    role === "SUPER_ADMIN" ||
+    role === "OWNER"
+  );
 }
 
 function isCallerReviewer(auth) {
   const role = getCallerRole(auth);
-  return role === "REVIEWER" || role === "ADMIN" || role === "SUPER_ADMIN";
+  return (
+    role === "REVIEWER" ||
+    role === "AUDITOR" ||
+    role === "EXECUTIVE_MANAGER" ||
+    role === "ADMIN" ||
+    role === "SUPER_ADMIN" ||
+    role === "OWNER"
+  );
 }
 
 function isValidId(id) {
@@ -117,7 +147,16 @@ async function writeAuditLog(writer, { actorUid, actorRole, action, targetPath, 
   return ref.id;
 }
 
-async function sendSafeNotification({ targetUid, title, body, category = "ORDER", ticketId = "", eventId = "" }) {
+async function sendSafeNotification({
+  targetUid,
+  title,
+  body,
+  category = "ORDER",
+  ticketId = "",
+  eventId = "",
+  commandType = "",
+  commandId = "",
+}) {
   if (!isValidId(targetUid)) return { sent: 0 };
   const safeTitle = sanitizePushText(title);
   const safeBody = sanitizePushText(body);
@@ -153,16 +192,20 @@ async function sendSafeNotification({ targetUid, title, body, category = "ORDER"
   });
   if (tokenDocs.length === 0) return { sent: 0 };
 
+  const dataPayload = {
+    category: String(category).toUpperCase().slice(0, 20),
+    ticketId: String(ticketId || "").slice(0, 128),
+    eventId: String(eventId || "").slice(0, 128),
+  };
+  if (commandType) dataPayload.commandType = String(commandType).toUpperCase().slice(0, 40);
+  if (commandId) dataPayload.commandId = String(commandId).slice(0, 128);
+
   const resp = await admin.messaging().sendEachForMulticast({
     tokens: tokenDocs.map((d) => d.token),
     notification: { title: safeTitle, body: safeBody },
-    data: {
-      category: String(category).toUpperCase().slice(0, 20),
-      ticketId: String(ticketId || "").slice(0, 128),
-      eventId: String(eventId || "").slice(0, 128),
-    },
+    data: dataPayload,
     android: {
-      priority: category === "SOS" || category === "URGENT" ? "high" : "normal",
+      priority: category === "SOS" || category === "URGENT" || category === "COMMAND" ? "high" : "normal",
     },
   });
 
@@ -210,13 +253,17 @@ exports.assignUserRole = onCall(async (request) => {
   if (!ALLOWED_ROLES.has(role)) {
     throw new HttpsError("invalid-argument", "Invalid role.");
   }
-  if ((role === "ADMIN" || role === "SUPER_ADMIN") && callerRole !== "SUPER_ADMIN") {
-    throw new HttpsError("permission-denied", "Only SUPER_ADMIN may grant ADMIN or SUPER_ADMIN.");
+  const highPrivilegeRoles = new Set(["OWNER", "SUPER_ADMIN", "EXECUTIVE_MANAGER", "ADMIN"]);
+  if (highPrivilegeRoles.has(role) && callerRole !== "OWNER" && callerRole !== "SUPER_ADMIN") {
+    throw new HttpsError(
+      "permission-denied",
+      "Only OWNER or SUPER_ADMIN may grant executive or admin roles."
+    );
   }
 
   const claims = {
     role,
-    admin: role === "ADMIN" || role === "SUPER_ADMIN",
+    admin: role === "OWNER" || role === "SUPER_ADMIN" || role === "ADMIN",
     verified: Boolean(verified),
   };
   await admin.auth().setCustomUserClaims(targetUid, claims);
@@ -680,3 +727,25 @@ exports.dispatchMarketingCampaign = onCall(async (request) => {
       throw new HttpsError("invalid-argument", "Unsupported platform. Use META, GOOGLE, or TIKTOK.");
   }
 });
+
+// 9–19. Executive Command Center & Multi-Agent Orchestration Handlers
+const { createCommandCenterHandlers } = require("./commandCenter");
+const commandCenterHandlers = createCommandCenterHandlers({
+  db,
+  getCallerRole,
+  writeAuditLog,
+  sendSafeNotification,
+});
+
+exports.bootstrapCommandCenter = commandCenterHandlers.bootstrapCommandCenter;
+exports.submitExecutiveCommand = commandCenterHandlers.submitExecutiveCommand;
+exports.transitionWorkflowTask = commandCenterHandlers.transitionWorkflowTask;
+exports.decideApprovalRequest = commandCenterHandlers.decideApprovalRequest;
+exports.upsertOrgUnit = commandCenterHandlers.upsertOrgUnit;
+exports.sendDeviceCommand = commandCenterHandlers.sendDeviceCommand;
+exports.updateRemoteConfig = commandCenterHandlers.updateRemoteConfig;
+exports.createContentDraft = commandCenterHandlers.createContentDraft;
+exports.createRiskCase = commandCenterHandlers.createRiskCase;
+exports.getCommandCenterMetrics = commandCenterHandlers.getCommandCenterMetrics;
+exports.checkSocialOAuthReadiness = commandCenterHandlers.checkSocialOAuthReadiness;
+

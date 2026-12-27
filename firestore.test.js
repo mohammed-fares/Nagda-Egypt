@@ -230,3 +230,119 @@ test('Marketing campaigns remain Admin-only', async () => {
   await assertFails(setDoc(doc(aliceDb, 'users/alice/marketingCampaigns/c1'), camp));
   await assertSucceeds(setDoc(doc(adminDb, 'users/alice/marketingCampaigns/c1'), camp));
 });
+
+test('Command Center collections allow employee/auditor read, deny customer read and all client writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'org_departments/executive'), { id: 'executive', nameAr: 'الإدارة' });
+    await setDoc(doc(adminFs, 'ai_agents/ceo_agent'), { id: 'ceo_agent', role: 'AI_AGENT' });
+    await setDoc(doc(adminFs, 'command_orders/cmd1'), { rawCommand: 'test', status: 'NEW' });
+    await setDoc(doc(adminFs, 'workflow_tasks/t1'), { status: 'NEW', departmentId: 'executive' });
+    await setDoc(doc(adminFs, 'content_items/cnt1'), { title: 'Post', status: 'DRAFT' });
+    await setDoc(doc(adminFs, 'approval_requests/app1'), { actionType: 'PAID_ADS_LAUNCH', status: 'PENDING' });
+    await setDoc(doc(adminFs, 'social_integrations/facebook_pages'), { status: 'CONFIGURATION_REQUIRED' });
+    await setDoc(doc(adminFs, 'legal_risk_cases/r1'), { severity: 'HIGH', title: 'Dispute' });
+  });
+
+  const custDb = testEnv.authenticatedContext('cc_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const empDb = testEnv.authenticatedContext('cc_emp', { role: 'EMPLOYEE' }).firestore(DB_ID);
+  const audDb = testEnv.authenticatedContext('cc_aud', { role: 'AUDITOR' }).firestore(DB_ID);
+  const ownerDb = testEnv.authenticatedContext('cc_owner', { role: 'OWNER', admin: true }).firestore(DB_ID);
+
+  // Customer denied everywhere in Command Center
+  await assertFails(getDoc(doc(custDb, 'org_departments/executive')));
+  await assertFails(getDoc(doc(custDb, 'ai_agents/ceo_agent')));
+  await assertFails(getDoc(doc(custDb, 'command_orders/cmd1')));
+  await assertFails(getDoc(doc(custDb, 'workflow_tasks/t1')));
+  await assertFails(getDoc(doc(custDb, 'approval_requests/app1')));
+  await assertFails(getDoc(doc(custDb, 'legal_risk_cases/r1')));
+
+  // Employee reads operational Command Center docs, denied sensitive approvals/legal
+  await assertSucceeds(getDoc(doc(empDb, 'org_departments/executive')));
+  await assertSucceeds(getDoc(doc(empDb, 'ai_agents/ceo_agent')));
+  await assertSucceeds(getDoc(doc(empDb, 'command_orders/cmd1')));
+  await assertSucceeds(getDoc(doc(empDb, 'workflow_tasks/t1')));
+  await assertSucceeds(getDoc(doc(empDb, 'content_items/cnt1')));
+  await assertFails(getDoc(doc(empDb, 'approval_requests/app1')));
+  await assertFails(getDoc(doc(empDb, 'social_integrations/facebook_pages')));
+  await assertFails(getDoc(doc(empDb, 'legal_risk_cases/r1')));
+
+  // Auditor can read approvals, social integrations & legal risk cases
+  await assertSucceeds(getDoc(doc(audDb, 'approval_requests/app1')));
+  await assertSucceeds(getDoc(doc(audDb, 'social_integrations/facebook_pages')));
+  await assertSucceeds(getDoc(doc(audDb, 'legal_risk_cases/r1')));
+
+  // Even OWNER cannot write directly from client (must go through audited Cloud Functions)
+  await assertFails(setDoc(doc(ownerDb, 'org_departments/hack'), { id: 'hack' }));
+  await assertFails(setDoc(doc(ownerDb, 'ai_agents/hack_agent'), { id: 'hack_agent' }));
+  await assertFails(setDoc(doc(ownerDb, 'approval_requests/app2'), { status: 'APPROVED' }));
+  await assertFails(setDoc(doc(ownerDb, 'legal_risk_cases/r2'), { title: 'Spoof' }));
+});
+
+test('device_commands allows only target device EXECUTED/FAILED ack and blocks payload tampering', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'device_commands/dc1'), {
+      targetUid: 'dev_user_1',
+      commandType: 'SYNC_DATA',
+      status: 'QUEUED',
+    });
+  });
+
+  const targetDb = testEnv.authenticatedContext('dev_user_1', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const otherDb = testEnv.authenticatedContext('dev_user_2', { role: 'CUSTOMER' }).firestore(DB_ID);
+
+  // Other user cannot read or update
+  await assertFails(getDoc(doc(otherDb, 'device_commands/dc1')));
+  await assertFails(updateDoc(doc(otherDb, 'device_commands/dc1'), { status: 'EXECUTED' }));
+
+  // Target device cannot create, delete, alter commandType, or set arbitrary status
+  await assertFails(setDoc(doc(targetDb, 'device_commands/dc_spoof'), { targetUid: 'dev_user_1', commandType: 'SYNC_DATA' }));
+  await assertFails(updateDoc(doc(targetDb, 'device_commands/dc1'), { commandType: 'OPEN_CAMERA', status: 'EXECUTED' }));
+  await assertFails(updateDoc(doc(targetDb, 'device_commands/dc1'), { status: 'APPROVED' }));
+
+  // Target device can acknowledge EXECUTED + resultMessage + executedAt
+  await assertSucceeds(updateDoc(doc(targetDb, 'device_commands/dc1'), {
+    status: 'EXECUTED',
+    resultMessage: 'Synced successfully',
+    executedAt: serverTimestamp(),
+  }));
+});
+
+test('app_remote_config/global allows signed-in read and blocks all client writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'app_remote_config/global'), {
+      maintenanceMode: false,
+      minSupportedVersion: '1.0',
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('rc_alice', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const ownerDb = testEnv.authenticatedContext('rc_owner', { role: 'OWNER', admin: true }).firestore(DB_ID);
+
+  await assertFails(getDoc(doc(unauthDb, 'app_remote_config/global')));
+  await assertSucceeds(getDoc(doc(aliceDb, 'app_remote_config/global')));
+  await assertFails(updateDoc(doc(aliceDb, 'app_remote_config/global'), { maintenanceMode: true }));
+  await assertFails(updateDoc(doc(ownerDb, 'app_remote_config/global'), { maintenanceMode: true }));
+});
+
+test('AI_AGENT cannot delete users, read private OTP secrets, or elevate privileges', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'users/vic1'), neutralProfile('vic1'));
+    await setDoc(doc(adminFs, 'sos_tickets/t_sec/secrets/arrival'), {
+      ownerUid: 'vic1',
+      arrivalOtp: '9981',
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  const agentDb = testEnv.authenticatedContext('agent_ceo', { role: 'AI_AGENT' }).firestore(DB_ID);
+  await assertFails(deleteDoc(doc(agentDb, 'users/vic1')));
+  await assertFails(getDoc(doc(agentDb, 'sos_tickets/t_sec/secrets/arrival')));
+  await assertFails(updateDoc(doc(agentDb, 'users/vic1'), { preferredRole: 'OWNER', updatedAt: serverTimestamp() }));
+  await assertFails(getDoc(doc(agentDb, 'approval_requests/app1')));
+});
+

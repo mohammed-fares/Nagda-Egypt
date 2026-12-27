@@ -412,3 +412,49 @@ data class MerchantOrderDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AppRemoteConfigDoc(
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessageAr: String = "",
+    val featureFlags: Map<String, Boolean> = emptyMap(),
+    val minSupportedVersion: String = "1.0",
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DeviceCommandDoc(
+    @DocumentId val id: String = "",
+    val targetUid: String = "",
+    val targetDeviceId: String = "",
+    val commandType: String = "SYNC_DATA",
+    val payload: Map<String, Any> = emptyMap(),
+    val status: String = "QUEUED",
+    val issuedBy: String = "",
+    val resultMessage: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val executedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UnifiedSosTicket(
+    @DocumentId val id: String = "",
+    val ticketId: String = "",
+    val ownerUid: String = "",
+    val status: String = "NEW",
+    val customer: Map<String, Any> = emptyMap(),
+    val vehicle: Map<String, Any> = emptyMap(),
+    val location: Map<String, Any> = emptyMap(),
+    val finance: Map<String, Any> = emptyMap(),
+    val diagnosis: Map<String, Any> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val statusEnum: SosStatus
+        get() = SosStatus.fromRaw(status)
+}
+
+

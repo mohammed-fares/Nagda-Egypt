@@ -16,17 +16,28 @@ service cloud.firestore {
     function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
     function tokenRole() { return request.auth.token.get('role', ''); }
     function hasAnyRole(roles) { return isSignedIn() && (tokenRole() in roles); }
+
+    // Role Hierarchy (supports both legacy operational roles & new executive command roles)
     function isSuperAdmin() {
-      return isSignedIn() && tokenRole() == 'SUPER_ADMIN';
+      return isSignedIn() && tokenRole() in ['OWNER', 'SUPER_ADMIN'];
+    }
+    function isExecutive() {
+      return isSuperAdmin() || hasAnyRole(['EXECUTIVE_MANAGER']);
     }
     function isAdmin() {
       return isSignedIn() && (
         request.auth.token.get('admin', false) == true ||
-        tokenRole() in ['ADMIN', 'SUPER_ADMIN']
+        tokenRole() in ['OWNER', 'SUPER_ADMIN', 'EXECUTIVE_MANAGER', 'ADMIN']
       );
     }
+    function isDeptManager() {
+      return isAdmin() || hasAnyRole(['DEPARTMENT_MANAGER', 'OPERATIONS', 'FINANCE', 'REVIEWER']);
+    }
+    function isEmployee() {
+      return isDeptManager() || hasAnyRole(['EMPLOYEE', 'SUPPORT']);
+    }
     function isOps() {
-      return isAdmin() || hasAnyRole(['OPERATIONS']);
+      return isAdmin() || hasAnyRole(['DEPARTMENT_MANAGER', 'OPERATIONS']);
     }
     function isFinance() {
       return isAdmin() || hasAnyRole(['FINANCE']);
@@ -35,10 +46,10 @@ service cloud.firestore {
       return isAdmin() || hasAnyRole(['REVIEWER']);
     }
     function isSupport() {
-      return isAdmin() || hasAnyRole(['SUPPORT', 'OPERATIONS']);
+      return isAdmin() || hasAnyRole(['SUPPORT', 'OPERATIONS', 'EMPLOYEE']);
     }
     function isAuditor() {
-      return isAdmin() || hasAnyRole(['OPERATIONS', 'FINANCE', 'REVIEWER', 'SUPPORT']);
+      return isAdmin() || hasAnyRole(['AUDITOR', 'OPERATIONS', 'FINANCE', 'REVIEWER', 'SUPPORT', 'DEPARTMENT_MANAGER']);
     }
     function isVerifiedTech() {
       return isSignedIn() &&
@@ -52,12 +63,20 @@ service cloud.firestore {
     }
     function isValidTimestamp(ts) { return ts is timestamp && ts <= request.time; }
 
-    // Unified SOS status set (plus legacy aliases kept for backward compatibility)
     function isUnifiedSosStatus(s) {
       return s in [
         'NEW', 'SEARCHING', 'ASSIGNED', 'ACCEPTED', 'ARRIVED',
         'IN_PROGRESS', 'COMPLETED', 'REJECTED', 'CANCELLED', 'EXPIRED',
         'EMERGENCY_TRIGGERED', 'SEARCHING_TECH'
+      ];
+    }
+
+    function isAllowedStaffRole(r) {
+      return r in [
+        'CUSTOMER', 'TECHNICIAN', 'MERCHANT', 'SUPPORT',
+        'OPERATIONS', 'FINANCE', 'REVIEWER', 'ADMIN', 'SUPER_ADMIN',
+        'OWNER', 'EXECUTIVE_MANAGER', 'DEPARTMENT_MANAGER', 'EMPLOYEE',
+        'AI_AGENT', 'AUDITOR'
       ];
     }
 
@@ -67,10 +86,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
         data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
-        data.preferredRole in [
-          'CUSTOMER', 'TECHNICIAN', 'MERCHANT', 'SUPPORT',
-          'OPERATIONS', 'FINANCE', 'REVIEWER', 'ADMIN', 'SUPER_ADMIN'
-        ] &&
+        isAllowedStaffRole(data.preferredRole) &&
         data.rating is number && data.rating >= 0 && data.rating <= 5 &&
         data.cancellationCount is int && data.cancellationCount >= 0 && data.cancellationCount <= 1000 &&
         data.kycStatus in ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'SUSPENDED'] &&
@@ -171,10 +187,12 @@ service cloud.firestore {
     function isValidDeviceToken(data) {
       return data.token is string && data.token.size() >= 16 && data.token.size() <= 4096 &&
         data.platform in ['ANDROID', 'IOS', 'WEB'] &&
-        data.role in [
-          'CUSTOMER', 'TECHNICIAN', 'MERCHANT', 'SUPPORT',
-          'OPERATIONS', 'FINANCE', 'REVIEWER', 'ADMIN', 'SUPER_ADMIN'
-        ] &&
+        isAllowedStaffRole(data.role) &&
+        (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 30)) &&
+        (!('androidVersion' in data) || (data.androidVersion is string && data.androidVersion.size() <= 30)) &&
+        (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 80)) &&
+        (!('fcmEnabled' in data) || data.fcmEnabled is bool) &&
+        (!('syncStatus' in data) || (data.syncStatus is string && data.syncStatus.size() <= 30)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -223,15 +241,15 @@ service cloud.firestore {
 
       allow delete: if isSuperAdmin() && isValidId(userId);
 
-      // --- FCM Device Tokens ---
+      // --- FCM Device Tokens & Non-Sensitive Telemetry ---
       match /devices/{deviceId} {
-        allow get, list: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+        allow get, list: if (isOwner(userId) || isOps() || isSupport()) && isValidId(userId);
         allow create, update: if isOwner(userId) &&
           isValidId(deviceId) &&
           incoming().keys().hasAll(['token', 'platform', 'role', 'updatedAt']) &&
-          incoming().keys().hasOnly(['token', 'platform', 'role', 'appVersion', 'updatedAt']) &&
+          incoming().keys().hasOnly(['token', 'platform', 'role', 'appVersion', 'androidVersion', 'deviceModel', 'fcmEnabled', 'syncStatus', 'updatedAt']) &&
           isValidDeviceToken(incoming());
-        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(deviceId);
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
       }
 
       // --- In-App Notifications Inbox (Server-created) ---
@@ -263,7 +281,7 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(vehicleId);
       }
 
-      // --- Private User SOS Requests ---
+      // --- Private User SOS Requests (kept for backward compatibility) ---
       match /sosRequests/{requestId} {
         allow get: if (isOwner(userId) || isOps() || isSupport()) && isValidId(requestId);
         allow list: if isOwner(userId) || isOps() || isSupport();
@@ -356,7 +374,7 @@ service cloud.firestore {
       }
     }
 
-    // --- Shared Real-Time SOS Tickets (Secret OTP Isolated in subcollection!) ---
+    // --- Shared Real-Time SOS Tickets (Secret OTP Isolated!) ---
     function isValidSosTicket(data, ticketId) {
       return data.ticketId is string && data.ticketId == ticketId &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -379,8 +397,6 @@ service cloud.firestore {
         data.finance.keys().hasAll(['depositAmount', 'depositStatus']) &&
         data.finance.depositAmount is int && data.finance.depositAmount >= 0 && data.finance.depositAmount <= 50000 &&
         data.finance.depositStatus in ['LOCKED', 'RELEASED', 'REFUNDED'] &&
-        // Security: arrivalOtp is isolated in /sos_tickets/{ticketId}/secrets/arrival.
-        // Reject writing plaintext arrivalOtp into the public/tech-readable ticket document on create.
         (!('assignedTechUid' in data) || data.assignedTechUid == null || (data.assignedTechUid is string && data.assignedTechUid.size() <= 128)) &&
         (!('diagnosis' in data) || (
           data.diagnosis is map &&
@@ -397,17 +413,11 @@ service cloud.firestore {
     match /sos_tickets/{ticketId} {
       allow get: if isSignedIn() && isValidId(ticketId) && (
         existing().ownerUid == request.auth.uid ||
-        isOps() ||
-        isSupport() ||
-        isFinance() ||
-        isVerifiedTech()
+        isOps() || isSupport() || isFinance() || isVerifiedTech()
       );
       allow list: if isSignedIn() && (
         resource.data.ownerUid == request.auth.uid ||
-        isOps() ||
-        isSupport() ||
-        isFinance() ||
-        isVerifiedTech()
+        isOps() || isSupport() || isFinance() || isVerifiedTech()
       );
 
       allow create: if isSignedIn() &&
@@ -421,7 +431,6 @@ service cloud.firestore {
         incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'customer', 'vehicle', 'location', 'finance', 'diagnosis', 'assignedTechUid', 'createdAt', 'updatedAt']) &&
         isValidSosTicket(incoming(), ticketId);
 
-      // Finance & assignedTech transitions go through Cloud Functions (verifyArrivalAndReleaseDeposit / transitionSosTicket)
       allow update: if isSignedIn() &&
         isValidId(ticketId) &&
         incoming().ownerUid == existing().ownerUid &&
@@ -441,15 +450,11 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      // Secret Arrival OTP: ONLY ticket owner & Ops/Admin can read; NEVER technicians!
       match /secrets/{secretId} {
-        allow get: if isSignedIn() &&
-          secretId == 'arrival' &&
-          (
-            get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
-            isAdmin() ||
-            isOps()
-          );
+        allow get: if isSignedIn() && secretId == 'arrival' && (
+          get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+          isAdmin() || isOps()
+        );
         allow list: if false;
         allow create: if isSignedIn() &&
           secretId == 'arrival' &&
@@ -461,7 +466,6 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Immutable Ticket Event Trail (written strictly server-side by Cloud Functions)
       match /events/{eventId} {
         allow get, list: if isSignedIn() && (
           get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
@@ -471,7 +475,7 @@ service cloud.firestore {
       }
     }
 
-    // --- Merchant Cloud Sync (Products, Orders, Invoices) ---
+    // --- Merchant Cloud Sync ---
     match /merchants/{merchantId} {
       allow get: if isSignedIn() && isValidId(merchantId);
       allow list: if isSignedIn() && (isOwner(merchantId) || isAuditor() || isVerifiedTech());
@@ -479,7 +483,7 @@ service cloud.firestore {
 
       match /products/{productId} {
         allow get, list: if isSignedIn() && isValidId(merchantId);
-        allow create, update: if (isOwner(merchantId) || isVerifiedMerchant() && request.auth.uid == merchantId || isAdmin()) &&
+        allow create, update: if (isOwner(merchantId) || isAdmin()) &&
           isValidId(productId) &&
           isValidMerchantProduct(incoming());
         allow delete: if (isOwner(merchantId) || isAdmin()) && isValidId(productId);
@@ -511,8 +515,75 @@ service cloud.firestore {
           resource.data.buyerUid == request.auth.uid ||
           isFinance() || isAdmin()
         );
-        allow write: if false; // Issued server-side to preserve tax/VAT integrity
+        allow write: if false;
       }
+    }
+
+    // --- Executive Command Center & Multi-Agent System (Server-written / RBAC-scoped) ---
+    match /org_departments/{deptId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Mutated via Cloud Functions with audit logging
+    }
+
+    match /org_staff/{staffId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Mutated via Cloud Functions (OWNER/SUPER_ADMIN/EXECUTIVE_MANAGER)
+    }
+
+    match /ai_agents/{agentId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Agent privileges & allowed tools are strictly server-controlled
+    }
+
+    match /command_orders/{orderId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Created/updated strictly via submitExecutiveCommand Cloud Function
+    }
+
+    match /workflow_tasks/{taskId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // State machine enforced via Cloud Functions
+    }
+
+    match /approval_requests/{approvalId} {
+      allow get, list: if isDeptManager() || isAuditor();
+      allow write: if false; // Decisions strictly enforced via decideApprovalRequest Cloud Function
+    }
+
+    match /device_commands/{cmdId} {
+      allow get: if isSignedIn() && (
+        existing().targetUid == request.auth.uid || isOps() || isSupport() || isAuditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.targetUid == request.auth.uid || isOps() || isSupport() || isAuditor()
+      );
+      allow create, delete: if false; // Issued strictly via sendDeviceCommand Cloud Function
+      // Target Android device may only acknowledge execution status (never alter command payload)
+      allow update: if isSignedIn() &&
+        existing().targetUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'executedAt', 'resultMessage']) &&
+        incoming().status in ['EXECUTED', 'FAILED'];
+    }
+
+    match /app_remote_config/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if isSignedIn() && isEmployee();
+      allow write: if false; // Changes gated by approval / Cloud Function
+    }
+
+    match /social_integrations/{platformId} {
+      allow get, list: if isDeptManager() || isAuditor();
+      allow write: if false; // OAuth tokens strictly server-side; never stored in public client docs
+    }
+
+    match /content_items/{contentId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Created/approved/scheduled via Cloud Functions
+    }
+
+    match /legal_risk_cases/{caseId} {
+      allow get, list: if isAdmin() || isReviewer() || hasAnyRole(['AUDITOR', 'DEPARTMENT_MANAGER']);
+      allow write: if false; // Immutable evidence & legal tracking managed server-side
     }
 
     // --- System Settings ---

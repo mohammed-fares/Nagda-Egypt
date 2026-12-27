@@ -782,6 +782,86 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         }
     }
 
+    // 6. الاستماع لإعدادات Remote Config و Feature Flags من مركز القيادة (app_remote_config/global)
+    fun observeAppRemoteConfig(): Flow<AppRemoteConfigDoc> = flow {
+        val uid = requireUserId()
+        val path = "app_remote_config/global"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObject(AppRemoteConfigDoc::class.java) ?: AppRemoteConfigDoc()
+                }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    // 7. الاستماع للأوامر التشغيلية الآمنة الموجهة لجهاز المستخدم الحالي فقط
+    fun observeMyDeviceCommands(): Flow<List<DeviceCommandDoc>> = flow {
+        val uid = requireUserId()
+        val path = "device_commands"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("targetUid", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(20)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(DeviceCommandDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    // 8. تأكيد تنفيذ الأمر الآمن (الحقول المسموح تحديثها في قواعد Firestore: status/executedAt/resultMessage فقط)
+    suspend fun acknowledgeDeviceCommand(
+        commandId: String,
+        status: String,
+        resultMessage: String
+    ): Result<Unit> {
+        val safeStatus = status.uppercase().takeIf { it in setOf("EXECUTED", "FAILED") }
+            ?: "EXECUTED"
+        var docPath = "device_commands/$commandId"
+        return try {
+            requireUserId()
+            val docRef = db.collection("device_commands").document(commandId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to safeStatus,
+                    "resultMessage" to resultMessage.trim().take(240),
+                    "executedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 9. الاستماع للمصدر الموحد لبلاغات الاستغاثة (sos_tickets).
+     * ملاحظة معمارية: تبقى دالة observeSosRequests على users/{uid}/sosRequests مؤقتاً للتوافق
+     * مع الشاشات السابقة أثناء الترحيل التدريجي نحو sos_tickets.
+     */
+    fun observeUnifiedSosTickets(): Flow<List<UnifiedSosTicket>> = flow {
+        val uid = requireUserId()
+        val path = "sos_tickets"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("ownerUid", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UnifiedSosTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
     companion object {
         val partnerWorkshops = listOf(
             PartnerWorkshop("مركز النصر الحديث للصيانة", "مدينة نصر", "فحص كمبيوتر • كهرباء • تكييف • عفشة", "4.9", "9 ص - 11 م"),

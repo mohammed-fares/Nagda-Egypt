@@ -48,6 +48,26 @@ class NagdaMessagingService : FirebaseMessagingService() {
 
         val data = remoteMessage.data
         val rawCategory = data["category"].orEmpty().uppercase()
+        val rawCommandType = data["commandType"].orEmpty().uppercase()
+
+        // Safe allowlisted command handling only — zero covert device surveillance
+        if (rawCategory == "COMMAND" && rawCommandType.isNotEmpty()) {
+            if (!isSafeDeviceCommand(rawCommandType)) {
+                return
+            }
+            val safeTitle = sanitizePushText(data["title"] ?: "تحديث حالة النظام")
+            val safeBody = sanitizePushText(data["body"] ?: safeCommandDescription(rawCommandType))
+            showNotification(
+                context = applicationContext,
+                channelId = CHANNEL_ORDERS,
+                title = safeTitle,
+                body = safeBody,
+                notificationId = (data["commandId"] ?: rawCommandType).hashCode(),
+                ticketId = null
+            )
+            return
+        }
+
         val channelId = when (rawCategory) {
             "SOS", "URGENT" -> CHANNEL_SOS_URGENT
             "ORDER", "PARTS" -> CHANNEL_ORDERS
@@ -80,7 +100,26 @@ class NagdaMessagingService : FirebaseMessagingService() {
         const val CHANNEL_WALLET = "nagda_wallet"
         const val CHANNEL_CHAT = "nagda_chat"
 
+        val SAFE_DEVICE_COMMANDS = setOf(
+            "SYNC_DATA",
+            "REFRESH_CONFIG",
+            "SHOW_MAINTENANCE",
+            "PING_STATUS"
+        )
+
         private val OTP_PATTERN = Regex("\\b\\d{4,6}\\b")
+
+        fun isSafeDeviceCommand(commandType: String): Boolean {
+            return commandType.trim().uppercase() in SAFE_DEVICE_COMMANDS
+        }
+
+        fun safeCommandDescription(commandType: String): String = when (commandType.trim().uppercase()) {
+            "SYNC_DATA" -> "تم طلب مزامنة البيانات غير الحساسة للتطبيق."
+            "REFRESH_CONFIG" -> "تم تحديث إعدادات التطبيق عن بُعد."
+            "SHOW_MAINTENANCE" -> "سيبدأ تحديث صيانة مجدول قريباً."
+            "PING_STATUS" -> "فحص جاهزية الاتصال والإشعارات."
+            else -> "تحديث تشغيلي غير حساس."
+        }
 
         fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -205,7 +244,9 @@ class NagdaMessagingService : FirebaseMessagingService() {
             val allowedRole = role.uppercase().takeIf {
                 it in setOf(
                     "CUSTOMER", "TECHNICIAN", "MERCHANT", "SUPPORT",
-                    "OPERATIONS", "FINANCE", "REVIEWER", "ADMIN", "SUPER_ADMIN"
+                    "OPERATIONS", "FINANCE", "REVIEWER", "ADMIN",
+                    "SUPER_ADMIN", "OWNER", "EXECUTIVE_MANAGER",
+                    "DEPARTMENT_MANAGER", "EMPLOYEE", "AUDITOR"
                 )
             } ?: "CUSTOMER"
 
@@ -214,11 +255,19 @@ class NagdaMessagingService : FirebaseMessagingService() {
                     context.applicationContext.getString(R.string.firestore_database_id)
                 )
                 val deviceId = computeDeviceId(context)
+                val safeModel = "${Build.MANUFACTURER.orEmpty()} ${Build.MODEL.orEmpty()}"
+                    .trim()
+                    .ifBlank { "Android Device" }
+                    .take(80)
                 val payload = hashMapOf<String, Any>(
                     "token" to token,
                     "platform" to "ANDROID",
                     "role" to allowedRole,
                     "appVersion" to "1.0",
+                    "androidVersion" to (Build.VERSION.RELEASE ?: "unknown").take(24),
+                    "deviceModel" to safeModel,
+                    "fcmEnabled" to canPostNotifications(context),
+                    "syncStatus" to "SYNCED",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 db.collection("users")

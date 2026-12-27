@@ -1,135 +1,84 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "User profile for Customer, Technician, Merchant, or Staff roles. Role, KYC, subscriptionTier, rating, cancellationCount, and walletBalanceEgp are strictly server-controlled.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string" },
-        "displayName": { "type": "string" },
-        "phone": { "type": "string" },
-        "district": { "type": "string" },
-        "preferredRole": {
-          "type": "string",
-          "enum": ["CUSTOMER", "TECHNICIAN", "MERCHANT", "SUPPORT", "OPERATIONS", "FINANCE", "REVIEWER", "ADMIN", "SUPER_ADMIN"]
-        },
-        "rating": { "type": "number" },
-        "cancellationCount": { "type": "integer" },
-        "kycStatus": {
-          "type": "string",
-          "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"]
-        },
-        "subscriptionTier": { "type": "string", "enum": ["NONE", "SILVER", "GOLD"] },
-        "walletBalanceEgp": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["userId", "displayName", "district", "preferredRole", "rating", "cancellationCount", "kycStatus", "subscriptionTier", "walletBalanceEgp", "createdAt", "updatedAt"]
+    "OrgDepartment": {
+      "title": "OrgDepartment",
+      "description": "Company department managed from the Command Center.",
+      "required": ["id", "nameAr", "nameEn", "managerRole", "kpis", "createdAt"]
     },
-    "DeviceToken": {
-      "title": "DeviceToken",
-      "description": "FCM push notification token owned by a signed-in user.",
-      "type": "object",
-      "properties": {
-        "token": { "type": "string" },
-        "platform": { "type": "string", "enum": ["ANDROID", "IOS", "WEB"] },
-        "role": { "type": "string" },
-        "appVersion": { "type": "string" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["token", "platform", "role", "updatedAt"]
+    "OrgStaff": {
+      "title": "OrgStaff",
+      "description": "Executive, manager, or employee directory entry.",
+      "required": ["id", "displayName", "role", "departmentId", "status", "createdAt"]
     },
-    "SosTicket": {
-      "title": "SosTicket",
-      "description": "Shared real-time SOS ticket. Secret arrival OTP is stored exclusively in /sos_tickets/{ticketId}/secrets/arrival (never exposed to technicians).",
-      "type": "object",
-      "properties": {
-        "ticketId": { "type": "string" },
-        "ownerUid": { "type": "string" },
-        "assignedTechUid": { "type": "string" },
-        "status": {
-          "type": "string",
-          "enum": ["NEW", "SEARCHING", "ASSIGNED", "ACCEPTED", "ARRIVED", "IN_PROGRESS", "COMPLETED", "REJECTED", "CANCELLED", "EXPIRED", "EMERGENCY_TRIGGERED", "SEARCHING_TECH"]
-        },
-        "customer": { "type": "object" },
-        "vehicle": { "type": "object" },
-        "location": { "type": "object" },
-        "finance": { "type": "object" },
-        "diagnosis": { "type": "object" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["ticketId", "ownerUid", "status", "customer", "vehicle", "location", "finance", "createdAt", "updatedAt"]
+    "AiAgent": {
+      "title": "AiAgent",
+      "description": "Specialized AI Agent coordinated by CEO Agent with least-privilege allowedTools (never unrestricted secrets/production access).",
+      "required": ["id", "nameAr", "departmentId", "role", "allowedTools", "requiresApprovalFor", "status"]
     },
-    "SosArrivalSecret": {
-      "title": "SosArrivalSecret",
-      "description": "Private 4-digit OTP readable only by ticket owner, OPS, ADMIN, SUPER_ADMIN, and Cloud Functions.",
-      "type": "object",
-      "properties": {
-        "ownerUid": { "type": "string" },
-        "arrivalOtp": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["ownerUid", "arrivalOtp", "createdAt"]
+    "CommandOrder": {
+      "title": "CommandOrder",
+      "description": "Natural-language Arabic/English executive order decomposed into plan, tasks, approvals, and report.",
+      "required": ["orderId", "issuerUid", "rawCommand", "primaryDepartment", "status", "createdAt"]
     },
-    "MerchantProduct": {
-      "title": "MerchantProduct",
-      "description": "Spare parts inventory item synced for a merchant store.",
-      "type": "object",
-      "properties": {
-        "name": { "type": "string" },
-        "category": { "type": "string" },
-        "oemCode": { "type": "string" },
-        "compatibleCars": { "type": "string" },
-        "condition": { "type": "string" },
-        "priceEgp": { "type": "integer" },
-        "stockQty": { "type": "integer" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["name", "category", "priceEgp", "stockQty", "updatedAt"]
+    "WorkflowTask": {
+      "title": "WorkflowTask",
+      "description": "Actionable task with strict state machine (NEW, ASSIGNED, IN_PROGRESS, WAITING_APPROVAL, COMPLETED, FAILED, CANCELLED).",
+      "required": ["taskId", "title", "departmentId", "priority", "status", "createdAt"]
     },
-    "AuditLog": {
-      "title": "AuditLog",
-      "description": "Immutable server-written audit log record for RBAC, KYC, SOS transitions, and wallet operations.",
-      "type": "object",
-      "properties": {
-        "actorUid": { "type": "string" },
-        "actorRole": { "type": "string" },
-        "action": { "type": "string" },
-        "targetPath": { "type": "string" },
-        "metadata": { "type": "object" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["actorUid", "action", "targetPath", "createdAt"]
+    "ApprovalRequest": {
+      "title": "ApprovalRequest",
+      "description": "High-impact action requiring explicit OWNER/SUPER_ADMIN or authorized executive approval.",
+      "required": ["approvalId", "actionType", "requestedByUid", "summary", "status", "createdAt"]
     },
-    "ContactInquiry": {
-      "title": "ContactInquiry",
-      "description": "Public website inquiry ingested via submitContactInquiry Cloud Function.",
-      "type": "object",
-      "properties": {
-        "name": { "type": "string" },
-        "email": { "type": "string" },
-        "phone": { "type": "string" },
-        "topic": { "type": "string" },
-        "message": { "type": "string" },
-        "status": { "type": "string", "enum": ["NEW", "IN_REVIEW", "CLOSED"] },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["name", "email", "message", "status", "createdAt"]
+    "DeviceCommand": {
+      "title": "DeviceCommand",
+      "description": "Safe server-to-Android allowlisted command (SYNC_DATA, REFRESH_CONFIG, SHOW_MAINTENANCE, PING_STATUS). Never covert spying.",
+      "required": ["cmdId", "targetUid", "commandType", "status", "createdAt"]
+    },
+    "AppRemoteConfig": {
+      "title": "AppRemoteConfig",
+      "description": "Remote feature flags, maintenance banner, and in-app announcements.",
+      "required": ["minAppVersion", "maintenanceMode", "featureFlags", "updatedAt"]
+    },
+    "SocialIntegration": {
+      "title": "SocialIntegration",
+      "description": "Official platform OAuth integration readiness (tokens stored strictly server-side in Secret Manager).",
+      "required": ["platformId", "displayName", "status", "scopesRequired"]
+    },
+    "ContentItem": {
+      "title": "ContentItem",
+      "description": "AI Content Factory asset with AR/EN copy, compliance review, approval & schedule.",
+      "required": ["contentId", "type", "titleAr", "status", "createdAt"]
+    },
+    "LegalRiskCase": {
+      "title": "LegalRiskCase",
+      "description": "Legal/compliance risk case with severity, immutable evidence references, and owner escalation.",
+      "required": ["caseId", "category", "severity", "summary", "status", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profile document" },
-    "/users/{userId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/DeviceToken" }, "description": "FCM push notification tokens" },
+    "/users/{userId}": { "description": "User profiles (OWNER/ADMIN/STAFF/CUSTOMER/TECHNICIAN/MERCHANT)" },
+    "/users/{userId}/devices/{deviceId}": { "description": "Registered Android devices, FCM tokens & non-sensitive telemetry" },
     "/users/{userId}/notifications/{notifId}": { "description": "Server-generated notification inbox" },
     "/users/{userId}/walletTransactions/{txId}": { "description": "Immutable server-only wallet ledger" },
-    "/sos_tickets/{ticketId}": { "schema": { "$ref": "#/entities/SosTicket" }, "description": "Unified real-time SOS ticket" },
-    "/sos_tickets/{ticketId}/secrets/{secretId}": { "schema": { "$ref": "#/entities/SosArrivalSecret" }, "description": "Isolated arrival OTP secret" },
-    "/sos_tickets/{ticketId}/events/{eventId}": { "description": "Immutable SOS state transition audit trail" },
-    "/merchants/{merchantId}/products/{productId}": { "schema": { "$ref": "#/entities/MerchantProduct" }, "description": "Merchant spare parts catalog" },
+    "/sos_tickets/{ticketId}": { "description": "Unified real-time SOS ticket (no plaintext OTP)" },
+    "/sos_tickets/{ticketId}/secrets/{secretId}": { "description": "Isolated 4-digit arrival OTP secret" },
+    "/sos_tickets/{ticketId}/events/{eventId}": { "description": "Immutable SOS transition audit trail" },
+    "/merchants/{merchantId}/products/{productId}": { "description": "Merchant spare parts catalog" },
     "/merchants/{merchantId}/orders/{orderId}": { "description": "Merchant spare parts orders" },
     "/merchants/{merchantId}/invoices/{invoiceId}": { "description": "Server-issued VAT invoices" },
-    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable system audit trail" },
-    "/contact_inquiries/{inquiryId}": { "schema": { "$ref": "#/entities/ContactInquiry" }, "description": "Website contact inquiries" }
+    "/org_departments/{deptId}": { "schema": { "$ref": "#/entities/OrgDepartment" } },
+    "/org_staff/{staffId}": { "schema": { "$ref": "#/entities/OrgStaff" } },
+    "/ai_agents/{agentId}": { "schema": { "$ref": "#/entities/AiAgent" } },
+    "/command_orders/{orderId}": { "schema": { "$ref": "#/entities/CommandOrder" } },
+    "/workflow_tasks/{taskId}": { "schema": { "$ref": "#/entities/WorkflowTask" } },
+    "/approval_requests/{approvalId}": { "schema": { "$ref": "#/entities/ApprovalRequest" } },
+    "/device_commands/{cmdId}": { "schema": { "$ref": "#/entities/DeviceCommand" } },
+    "/app_remote_config/{configId}": { "schema": { "$ref": "#/entities/AppRemoteConfig" } },
+    "/social_integrations/{platformId}": { "schema": { "$ref": "#/entities/SocialIntegration" } },
+    "/content_items/{contentId}": { "schema": { "$ref": "#/entities/ContentItem" } },
+    "/legal_risk_cases/{caseId}": { "schema": { "$ref": "#/entities/LegalRiskCase" } },
+    "/audit_logs/{logId}": { "description": "Immutable system audit trail" },
+    "/contact_inquiries/{inquiryId}": { "description": "Website contact inquiries" }
   }
 }
