@@ -16,6 +16,7 @@
     "crm",
     "legal",
     "ops",
+    "platform",
     "analytics",
     "rbac",
     "audit",
@@ -27,6 +28,12 @@
     statusFilter: "ALL",
     riskSeverityFilter: "ALL",
     metrics: null,
+    platformHealth: null,
+    dispatchConfig: null,
+    pricingConfig: null,
+    brandConfig: null,
+    sandboxAccounts: [],
+    sandboxEvents: [],
     commandOrders: [],
     workflowTasks: [],
     approvalRequests: [],
@@ -39,6 +46,7 @@
     contentItems: [],
     legalRiskCases: [],
     sosTickets: [],
+    kycSubmissions: [],
     contactInquiries: [],
     auditLogs: [],
     lastCommandPreview: null,
@@ -115,8 +123,15 @@
         content,
         risks,
         sos,
+        kyc,
         inquiries,
         logs,
+        healthRes,
+        dispCfg,
+        priceCfg,
+        brandCfg,
+        sbxAccounts,
+        sbxEvents,
       ] = await Promise.all([
         fb.callFn("getCommandCenterMetrics").catch(() => null),
         fb.callFn("checkSocialOAuthReadiness").catch(() => null),
@@ -131,10 +146,23 @@
         fb.fetchCollection("content_items", 30),
         fb.fetchCollection("legal_risk_cases", 30),
         fb.fetchCollection("sos_tickets", 30),
+        fb.fetchCollection("kyc_submissions", 40, "submittedAt"),
         fb.fetchCollection("contact_inquiries", 30),
         fb.fetchCollection("audit_logs", 40),
+        fb.callFn("getPlatformHealthSummary").catch(() => null),
+        fb.fetchDoc("system_settings/dispatch_config").catch(() => null),
+        fb.fetchDoc("system_settings/pricing_config").catch(() => null),
+        fb.fetchDoc("system_settings/brand_config").catch(() => null),
+        fb.fetchCollection("sandbox_accounts", 30, "updatedAt").catch(() => []),
+        fb.fetchCollection("sandbox_events", 30).catch(() => []),
       ]);
       state.metrics = metricsRes || null;
+      state.platformHealth = healthRes || null;
+      state.dispatchConfig = dispCfg || null;
+      state.pricingConfig = priceCfg || null;
+      state.brandConfig = brandCfg || null;
+      state.sandboxAccounts = sbxAccounts || [];
+      state.sandboxEvents = sbxEvents || [];
       state.socialReadiness = socialRes?.platforms || [];
       state.commandOrders = orders;
       state.workflowTasks = tasks;
@@ -147,6 +175,7 @@
       state.contentItems = content;
       state.legalRiskCases = risks;
       state.sosTickets = sos;
+      state.kycSubmissions = kyc;
       state.contactInquiries = inquiries;
       state.auditLogs = logs;
       showToast("تم تحديث البيانات الفعلية من Firestore");
@@ -647,19 +676,72 @@
         <p class="muted">ملاحظة أمنية: رمز الوصول <code>arrivalOtp</code> معزول داخل <code>secrets/arrival</code> ولا يُعرض أبداً في لوحة العمليات العامة أو للفنيين.</p>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>رقم التذكرة</th><th>العميل</th><th>المركبة</th><th>الموقع</th><th>الحالة</th><th>التاريخ</th></tr></thead>
+            <thead><tr><th>رقم التذكرة</th><th>العميل</th><th>المركبة</th><th>الموقع</th><th>الحالة</th><th>إجراء خادمي</th></tr></thead>
             <tbody>
-              ${state.sosTickets.length === 0 ? `<tr><td colspan="6" class="muted">لا توجد بلاغات في sos_tickets حالياً.</td></tr>` : state.sosTickets.map((s) => `
+              ${state.sosTickets.length === 0 ? `<tr><td colspan="6" class="muted">لا توجد بلاغات في sos_tickets حالياً.</td></tr>` : state.sosTickets.map((s) => {
+                const tid = s.ticketId || s.id;
+                return `
                 <tr>
-                  <td><code>${esc(s.ticketId || s.id)}</code></td>
+                  <td><code>${esc(tid)}</code></td>
                   <td>${esc(s.customer?.name || "—")}</td>
                   <td>${esc(s.vehicle?.brandModel || "—")}</td>
                   <td>${esc(s.location?.address || "—")}</td>
                   <td>${statusBadge(s.status)}</td>
-                  <td>${esc(formatTs(s.createdAt))}</td>
-                </tr>`).join("")}
+                  <td class="row-actions">
+                    <button class="btn" type="button" data-sos-id="${esc(tid)}" data-sos-next="SEARCHING" ${isLive() ? "" : "disabled"}>بحث</button>
+                    <button class="btn btn-gold" type="button" data-sos-id="${esc(tid)}" data-sos-next="WAITING" ${isLive() ? "" : "disabled"}>انتظار</button>
+                    <button class="btn btn-primary" type="button" data-sos-id="${esc(tid)}" data-sos-next="CANCELLED" ${isLive() ? "" : "disabled"}>إلغاء</button>
+                  </td>
+                </tr>`;
+              }).join("")}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>مراجعة طلبات توثيق الفنيين والتجار (<code>kyc_submissions</code> — ${state.kycSubmissions.length})</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>المستخدم</th><th>الهوية المهنية</th><th>الحالة</th><th>قرار المراجع</th></tr></thead>
+              <tbody>
+                ${state.kycSubmissions.length === 0 ? `<tr><td colspan="4" class="muted">لا توجد طلبات KYC قيد المراجعة حالياً.</td></tr>` : state.kycSubmissions.map((k) => `
+                  <tr>
+                    <td><code>${esc(k.uid || k.id)}</code></td>
+                    <td>${esc(k.professionalId || "—")}</td>
+                    <td>${statusBadge(k.status)}</td>
+                    <td class="row-actions">
+                      <button class="btn btn-green" type="button" data-kyc-uid="${esc(k.uid || k.id)}" data-kyc-status="VERIFIED" ${isLive() ? "" : "disabled"}>اعتماد</button>
+                      <button class="btn btn-primary" type="button" data-kyc-uid="${esc(k.uid || k.id)}" data-kyc-status="REJECTED" ${isLive() ? "" : "disabled"}>رفض</button>
+                    </td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>إصدار Custom Claims والصلاحيات (<code>assignUserRole</code>)</h3>
+          <p class="muted">منح دور <code>TECHNICIAN</code> مع <code>verified=true</code> يتم حصرياً عبر الخادم ويوثّق في <code>audit_logs</code>.</p>
+          <form id="assignRoleForm">
+            <div class="form-grid">
+              <div class="field"><label>User UID</label><input id="roleTargetUid" placeholder="uid المستخدم" required /></div>
+              <div class="field"><label>الدور</label><select id="roleSelect">
+                <option value="TECHNICIAN">TECHNICIAN</option>
+                <option value="MERCHANT">MERCHANT</option>
+                <option value="OPERATIONS">OPERATIONS</option>
+                <option value="SUPPORT">SUPPORT</option>
+                <option value="FINANCE">FINANCE</option>
+                <option value="REVIEWER">REVIEWER</option>
+                <option value="CONTENT_MANAGER">CONTENT_MANAGER</option>
+                <option value="AUDITOR">AUDITOR</option>
+                <option value="CUSTOMER">CUSTOMER</option>
+              </select></div>
+              <div class="field"><label>توثيق KYC</label><select id="roleVerified"><option value="true">معتمد (true)</option><option value="false">غير معتمد (false)</option></select></div>
+            </div>
+            <button class="btn btn-gold" style="margin-top:10px;" type="submit" ${isLive() ? "" : "disabled"}>تطبيق الصلاحية على الخادم</button>
+          </form>
         </div>
       </div>
     `;
@@ -699,7 +781,7 @@
   function renderRbac() {
     return `
       <div class="card">
-        <h3>مصفوفة الصلاحيات الموحدة (15 دوراً عبر Android + Functions + Admin)</h3>
+        <h3>مصفوفة الصلاحيات الموحدة (16 دوراً عبر Android + Functions + Admin)</h3>
         <div class="table-wrap">
           <table>
             <thead><tr><th>الدور</th><th>النطاق</th><th>Android</th><th>Cloud Functions</th><th>لوحة الإدارة</th></tr></thead>
@@ -935,6 +1017,61 @@
     if (pdfBtn) {
       pdfBtn.addEventListener("click", () => window.NAGDA_EXPORT.printReport());
     }
+
+    document.querySelectorAll("[data-sos-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await window.NAGDA_FIREBASE.callFn("transitionSosTicket", {
+            ticketId: btn.getAttribute("data-sos-id"),
+            nextStatus: btn.getAttribute("data-sos-next"),
+            note: "Admin dashboard transition",
+          });
+          showToast("تم تحديث حالة بلاغ SOS عبر الخادم");
+          await refreshLiveData();
+        } catch (err) {
+          showToast(`خطأ: ${err.message}`, true);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-kyc-uid]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await window.NAGDA_FIREBASE.callFn("reviewKycDocument", {
+            targetUid: btn.getAttribute("data-kyc-uid"),
+            kycStatus: btn.getAttribute("data-kyc-status"),
+            note: "Reviewed via Admin Command Center",
+          });
+          showToast("تم تحديث حالة KYC وتوثيقها في audit_logs");
+          await refreshLiveData();
+        } catch (err) {
+          showToast(`خطأ: ${err.message}`, true);
+        }
+      });
+    });
+
+    const assignRoleForm = document.getElementById("assignRoleForm");
+    if (assignRoleForm) {
+      assignRoleForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const verified = document.getElementById("roleVerified").value === "true";
+          await window.NAGDA_FIREBASE.callFn("assignUserRole", {
+            targetUid: document.getElementById("roleTargetUid").value.trim(),
+            role: document.getElementById("roleSelect").value,
+            verified,
+            kycStatus: verified ? "VERIFIED" : "PENDING",
+          });
+          showToast("تم تحديث Custom Claims في Firebase Auth");
+          await refreshLiveData();
+        } catch (err) {
+          showToast(`خطأ: ${err.message}`, true);
+        }
+      });
+    }
+    if (window.NAGDA_PLATFORM_UI) {
+      window.NAGDA_PLATFORM_UI.bind({ state, showToast, refreshLiveData });
+    }
   }
 
   function render() {
@@ -953,6 +1090,7 @@
       crm: renderCrm,
       legal: renderLegal,
       ops: renderOps,
+      platform: () => window.NAGDA_PLATFORM_UI.render({ state, isLive, kpiVal, formatTs, statusBadge }),
       analytics: renderAnalytics,
       rbac: renderRbac,
       audit: renderAudit,

@@ -15,6 +15,7 @@ const COMMAND_ROLES = new Set([
   "OPERATIONS",
   "FINANCE",
   "REVIEWER",
+  "CONTENT_MANAGER",
   "ADMIN",
 ]);
 

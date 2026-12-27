@@ -6,6 +6,10 @@ const {
   publishToGoogleAds,
   publishToTikTokAds,
 } = require("./marketingDispatcher");
+const { canAssignTechnicianToTicket } = require("./sosEngine");
+const { createSosWorkflowHandlers } = require("./sosWorkflow");
+const { isTerminalSosStatus, buildCorrelationId } = require("./platformEngine");
+const { createPlatformControlHandlers } = require("./platformControl");
 
 admin.initializeApp();
 
@@ -28,6 +32,7 @@ const ALLOWED_ROLES = new Set([
   "EMPLOYEE",
   "AI_AGENT",
   "AUDITOR",
+  "CONTENT_MANAGER",
 ]);
 
 const VALID_KYC_STATUSES = new Set([
@@ -39,11 +44,12 @@ const VALID_KYC_STATUSES = new Set([
 ]);
 
 const SOS_TRANSITIONS = {
-  NEW: new Set(["SEARCHING", "CANCELLED", "EXPIRED"]),
-  EMERGENCY_TRIGGERED: new Set(["SEARCHING", "SEARCHING_TECH", "CANCELLED", "EXPIRED"]),
-  SEARCHING: new Set(["ASSIGNED", "CANCELLED", "EXPIRED", "REJECTED"]),
-  SEARCHING_TECH: new Set(["ASSIGNED", "CANCELLED", "EXPIRED", "REJECTED"]),
-  ASSIGNED: new Set(["ACCEPTED", "REJECTED", "CANCELLED", "SEARCHING"]),
+  NEW: new Set(["SEARCHING", "WAITING", "CANCELLED", "EXPIRED"]),
+  EMERGENCY_TRIGGERED: new Set(["SEARCHING", "SEARCHING_TECH", "WAITING", "CANCELLED", "EXPIRED"]),
+  SEARCHING: new Set(["WAITING", "ASSIGNED", "CANCELLED", "EXPIRED", "REJECTED"]),
+  SEARCHING_TECH: new Set(["WAITING", "ASSIGNED", "CANCELLED", "EXPIRED", "REJECTED"]),
+  WAITING: new Set(["SEARCHING", "ASSIGNED", "CANCELLED", "EXPIRED"]),
+  ASSIGNED: new Set(["ACCEPTED", "REJECTED", "CANCELLED", "SEARCHING", "WAITING"]),
   ACCEPTED: new Set(["ARRIVED", "CANCELLED", "SEARCHING"]),
   ARRIVED: new Set(["IN_PROGRESS", "COMPLETED", "CANCELLED"]),
   IN_PROGRESS: new Set(["COMPLETED", "CANCELLED"]),
@@ -373,12 +379,13 @@ exports.transitionSosTicket = onCall(async (request) => {
 
     const isOwner = ticket.ownerUid === auth.uid;
     const isAssignedTech = isTech && ticket.assignedTechUid === auth.uid;
+    const correlationId = buildCorrelationId("sos_tr");
 
     // Authorization matrix per transition
     let permitted = false;
     if (isCallerOps(auth)) permitted = true;
-    else if (isOwner && targetStatus === "CANCELLED" && ["NEW", "SEARCHING", "EMERGENCY_TRIGGERED", "SEARCHING_TECH"].includes(fromStatus)) permitted = true;
-    else if (isTech && targetStatus === "ASSIGNED" && ["SEARCHING", "SEARCHING_TECH"].includes(fromStatus)) permitted = true;
+    else if (isOwner && targetStatus === "CANCELLED" && ["NEW", "SEARCHING", "WAITING", "EMERGENCY_TRIGGERED", "SEARCHING_TECH"].includes(fromStatus)) permitted = true;
+    else if (isTech && targetStatus === "ASSIGNED" && ["SEARCHING", "SEARCHING_TECH", "WAITING"].includes(fromStatus)) permitted = true;
     else if (isAssignedTech && ["ACCEPTED", "REJECTED", "IN_PROGRESS", "COMPLETED"].includes(targetStatus)) permitted = true;
 
     if (!permitted) {
@@ -390,6 +397,13 @@ exports.transitionSosTicket = onCall(async (request) => {
       updatedAt: FieldValue.serverTimestamp(),
     };
     if (targetStatus === "ASSIGNED") {
+      const assignCheck = canAssignTechnicianToTicket(ticket, auth.uid, isCallerOps(auth));
+      if (!assignCheck.ok) {
+        throw new HttpsError(
+          "failed-precondition",
+          `Cannot assign ticket: ${assignCheck.reason}`
+        );
+      }
       updates.assignedTechUid = isCallerOps(auth) && isValidId(assignedTechUid) ? assignedTechUid : auth.uid;
     }
     if (targetStatus === "REJECTED" && fromStatus === "ASSIGNED") {
@@ -398,6 +412,32 @@ exports.transitionSosTicket = onCall(async (request) => {
 
     tx.update(ticketRef, updates);
 
+    // Sync central waitlist and release single-active-SOS lock on terminal states
+    const lockRef = db().collection("active_sos_locks").doc(ticket.ownerUid);
+    const waitlistRef = db().collection("sos_waitlist").doc(ticketId);
+    if (isTerminalSosStatus(targetStatus)) {
+      tx.delete(lockRef);
+      tx.delete(waitlistRef);
+    } else if (targetStatus === "WAITING") {
+      tx.set(
+        waitlistRef,
+        {
+          ticketId,
+          ownerUid: ticket.ownerUid,
+          district: ticket.location?.address || "القاهرة الكبرى",
+          category: ticket.diagnosis?.category || "عطل عام",
+          status: "WAITING",
+          correlationId,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      tx.set(lockRef, { activeTicketId: ticketId, status: "WAITING", ownerUid: ticket.ownerUid, correlationId }, { merge: true });
+    } else if (fromStatus === "WAITING" && targetStatus === "ASSIGNED") {
+      tx.delete(waitlistRef);
+      tx.set(lockRef, { activeTicketId: ticketId, status: "ASSIGNED", ownerUid: ticket.ownerUid, correlationId }, { merge: true });
+    }
+
     const eventRef = ticketRef.collection("events").doc();
     tx.set(eventRef, {
       fromStatus,
@@ -405,6 +445,7 @@ exports.transitionSosTicket = onCall(async (request) => {
       actorUid: auth.uid,
       actorRole: callerRole,
       note: String(note || "").slice(0, 200),
+      correlationId,
       createdAt: FieldValue.serverTimestamp(),
     });
 
@@ -413,7 +454,7 @@ exports.transitionSosTicket = onCall(async (request) => {
       actorRole: callerRole,
       action: "SOS_TRANSITION",
       targetPath: `sos_tickets/${ticketId}`,
-      metadata: { fromStatus, toStatus: targetStatus, assignedTechUid: updates.assignedTechUid ?? ticket.assignedTechUid ?? null },
+      metadata: { fromStatus, toStatus: targetStatus, assignedTechUid: updates.assignedTechUid ?? ticket.assignedTechUid ?? null, correlationId },
     });
 
     return {
@@ -422,6 +463,7 @@ exports.transitionSosTicket = onCall(async (request) => {
       assignedTechUid: updates.assignedTechUid ?? ticket.assignedTechUid ?? null,
       fromStatus,
       toStatus: targetStatus,
+      correlationId,
     };
   });
 
@@ -749,3 +791,39 @@ exports.createRiskCase = commandCenterHandlers.createRiskCase;
 exports.getCommandCenterMetrics = commandCenterHandlers.getCommandCenterMetrics;
 exports.checkSocialOAuthReadiness = commandCenterHandlers.checkSocialOAuthReadiness;
 
+// 20–26. Unified SOS, Shared Ticket Chat, KYC Submission, Payments & Operational Reports
+const sosWorkflowHandlers = createSosWorkflowHandlers({
+  db,
+  getCallerRole,
+  isCallerOps,
+  isCallerAdmin,
+  writeAuditLog,
+  sendSafeNotification,
+});
+
+exports.createSosTicket = sosWorkflowHandlers.createSosTicket;
+exports.getAvailableSosTickets = sosWorkflowHandlers.getAvailableSosTickets;
+exports.sendTicketMessage = sosWorkflowHandlers.sendTicketMessage;
+exports.submitKycSubmission = sosWorkflowHandlers.submitKycSubmission;
+exports.createPaymentIntent = sosWorkflowHandlers.createPaymentIntent;
+exports.issueInvoice = sosWorkflowHandlers.issueInvoice;
+exports.generateOperationalReport = sosWorkflowHandlers.generateOperationalReport;
+
+// 27–35. Centralized Platform Control, Phone Identity, Waitlist, Pricing, Inventory, Brand & Sandbox
+const platformControlHandlers = createPlatformControlHandlers({
+  db,
+  getCallerRole,
+  isCallerAdmin,
+  isCallerOps,
+  writeAuditLog,
+});
+
+exports.reservePhoneIdentity = platformControlHandlers.reservePhoneIdentity;
+exports.updateTechnicianAvailability = platformControlHandlers.updateTechnicianAvailability;
+exports.createMerchantOrderAtomic = platformControlHandlers.createMerchantOrderAtomic;
+exports.updateDispatchConfig = platformControlHandlers.updateDispatchConfig;
+exports.updatePricingConfig = platformControlHandlers.updatePricingConfig;
+exports.updateBrandConfig = platformControlHandlers.updateBrandConfig;
+exports.manageVirtualAccount = platformControlHandlers.manageVirtualAccount;
+exports.runSimulationScenario = platformControlHandlers.runSimulationScenario;
+exports.getPlatformHealthSummary = platformControlHandlers.getPlatformHealthSummary;

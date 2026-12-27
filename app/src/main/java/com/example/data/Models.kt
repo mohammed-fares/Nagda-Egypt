@@ -24,6 +24,7 @@ enum class FuelType(val labelAr: String) {
 enum class SosStatus(val labelAr: String, val labelEn: String) {
     NEW("طلب جديد", "New Request"),
     SEARCHING("جارٍ البحث عن فني", "Searching for Tech"),
+    WAITING("في قائمة الانتظار", "Waiting for Technician"),
     ASSIGNED("تم تعيين فني", "Assigned"),
     ACCEPTED("تم قبول الطلب والفني في الطريق", "Accepted / En Route"),
     ARRIVED("تم الوصول بالتحقق", "Arrived & Verified"),
@@ -34,9 +35,10 @@ enum class SosStatus(val labelAr: String, val labelEn: String) {
     EXPIRED("منتهي الصلاحية", "Expired");
 
     fun canTransitionTo(next: SosStatus): Boolean = when (this) {
-        NEW -> next in setOf(SEARCHING, CANCELLED, EXPIRED)
-        SEARCHING -> next in setOf(ASSIGNED, CANCELLED, EXPIRED, REJECTED)
-        ASSIGNED -> next in setOf(ACCEPTED, REJECTED, CANCELLED, SEARCHING)
+        NEW -> next in setOf(SEARCHING, WAITING, CANCELLED, EXPIRED)
+        SEARCHING -> next in setOf(WAITING, ASSIGNED, CANCELLED, EXPIRED, REJECTED)
+        WAITING -> next in setOf(SEARCHING, ASSIGNED, CANCELLED, EXPIRED)
+        ASSIGNED -> next in setOf(ACCEPTED, REJECTED, CANCELLED, SEARCHING, WAITING)
         ACCEPTED -> next in setOf(ARRIVED, CANCELLED, SEARCHING)
         ARRIVED -> next in setOf(IN_PROGRESS, COMPLETED, CANCELLED)
         IN_PROGRESS -> next in setOf(COMPLETED, CANCELLED)
@@ -50,6 +52,7 @@ enum class SosStatus(val labelAr: String, val labelEn: String) {
         fun fromRaw(raw: String?): SosStatus = when (raw?.uppercase()) {
             "EMERGENCY_TRIGGERED", "NEW" -> NEW
             "SEARCHING_TECH", "SEARCHING" -> SEARCHING
+            "WAITING" -> WAITING
             "ASSIGNED" -> ASSIGNED
             "ACCEPTED" -> ACCEPTED
             "ARRIVED" -> ARRIVED
@@ -444,6 +447,7 @@ data class UnifiedSosTicket(
     @DocumentId val id: String = "",
     val ticketId: String = "",
     val ownerUid: String = "",
+    val assignedTechUid: String? = null,
     val status: String = "NEW",
     val customer: Map<String, Any> = emptyMap(),
     val vehicle: Map<String, Any> = emptyMap(),
@@ -455,6 +459,123 @@ data class UnifiedSosTicket(
 ) {
     val statusEnum: SosStatus
         get() = SosStatus.fromRaw(status)
+
+    /** Converts a unified sos_tickets doc into the UI display model without exposing secret OTP. */
+    fun toDisplaySosRequest(): SosRequest {
+        val depositAmt = (finance["depositAmount"] as? Number)?.toLong() ?: 150L
+        val depositStatus = finance["depositStatus"] as? String ?: "LOCKED"
+        return SosRequest(
+            id = ticketId.ifBlank { id },
+            vehicleLabel = vehicle["brandModel"] as? String ?: "سيارة خاصة",
+            district = location["address"] as? String ?: "القاهرة الكبرى",
+            landmark = location["address"] as? String ?: "",
+            faultCategory = diagnosis["category"] as? String ?: "عطل عام",
+            descriptionText = diagnosis["aiSummary"] as? String ?: "",
+            aiDiagnosis = diagnosis["aiSummary"] as? String,
+            arrivalOtp = "••••", // Never stored on public sos_tickets document
+            status = status,
+            assignedTechName = assignedTechUid?.let { "فني معين (#${it.takeLast(4)})" },
+            dispatchFeeEgp = depositAmt,
+            escrowHeld = depositStatus == "LOCKED",
+            latitude = (location["lat"] as? Number)?.toDouble(),
+            longitude = (location["lng"] as? Number)?.toDouble(),
+            createdAt = createdAt,
+            updatedAt = updatedAt
+        )
+    }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class SharedTicketMessage(
+    @DocumentId val id: String = "",
+    val messageId: String = "",
+    val ticketId: String = "",
+    val senderUid: String = "",
+    val senderRole: String = "CUSTOMER",
+    val text: String = "",
+    val attachmentUrl: String? = null,
+    val messageType: String = "TEXT",
+    val flaggedFraud: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val readAt: Timestamp? = null
+)
 
+@Keep
+@IgnoreExtraProperties
+data class KycSubmissionDoc(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val displayName: String = "",
+    val professionalId: String = "",
+    val specialties: List<String> = emptyList(),
+    val districts: List<String> = emptyList(),
+    val documentRefs: List<String> = emptyList(),
+    val status: String = "UNDER_REVIEW",
+    @ServerTimestamp val submittedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InvoiceDoc(
+    @DocumentId val id: String = "",
+    val invoiceId: String = "",
+    val ticketId: String = "",
+    val customerUid: String = "",
+    val technicianUid: String = "",
+    val depositAmountEgp: Long = 0L,
+    val repairAmountEgp: Long = 0L,
+    val partsAmountEgp: Long = 0L,
+    val vatEgp: Long = 0L,
+    val totalEgp: Long = 0L,
+    val status: String = "ISSUED",
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DispatchConfigDoc(
+    val version: Long = 1L,
+    val customerWaitTimeoutSec: Long = 300L,
+    val technicianResponseTimeoutSec: Long = 60L,
+    val acceptanceTimeoutSec: Long = 90L,
+    val reassignTimeoutSec: Long = 180L,
+    val primaryAreaSearchSec: Long = 120L,
+    val nearbyAreaSearchSec: Long = 180L,
+    val maxTotalWaitSec: Long = 900L,
+    val merchantResponseTimeoutSec: Long = 120L,
+    val merchantPrepTimeoutSec: Long = 900L,
+    val adminEscalationSec: Long = 300L,
+    val heartbeatMaxStaleSec: Long = 180L,
+    val autoExpandToNearby: Boolean = true,
+    val busyMessageAr: String = "نعتذر، جميع الفنيين والصنايعية المتاحين في منطقتك مشغولون حاليًا. إدارة نجدة مصر تتابع طلبك وتهتم بتوفير الخدمة لك، ونعمل على إيجاد فني مناسب من خلال الخيارات المتاحة. سنقوم بإشعارك فور توفر الخدمة.",
+    val busyMessageEn: String = "We apologize, all available technicians in your area are currently busy. Nagda Egypt operations are actively tracking your request and working to assign a suitable technician. We will notify you as soon as service becomes available.",
+    val correlationId: String? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PricingConfigDoc(
+    val version: Long = 1L,
+    val currency: String = "EGP",
+    val baseDispatchFeeEgp: Long = 150L,
+    val scooterFeeEgp: Long = 45L,
+    val perKmRateEgp: Long = 12L,
+    val platformCommissionPct: Double = 12.0,
+    val vatPct: Double = 14.0,
+    val minOrderFeeEgp: Long = 80L,
+    val maxOrderFeeEgp: Long = 25000L,
+    val cancellationFeeAfterAcceptEgp: Long = 50L,
+    val activeDiscountPct: Double = 0.0,
+    val correlationId: String? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BrandConfigDoc(
+    val version: Long = 1L,
+    val dynamic: Map<String, Any> = emptyMap(),
+    val rebuildRequiredAssets: List<String> = emptyList(),
+    val correlationId: String? = null
+)

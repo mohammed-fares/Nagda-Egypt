@@ -82,6 +82,7 @@ window.NAGDA_CATALOG = {
     { role: "SUPPORT", scopeAr: "متابعة الشكاوى واستفسارات العملاء", android: "لا", functions: "قراءة استفسارات", admin: "دعم" },
     { role: "FINANCE", scopeAr: "مراجعة المحافظ والسحوبات والفواتير", android: "لا", functions: "تدقيق مالي", admin: "مالية" },
     { role: "REVIEWER", scopeAr: "مراجعة مستندات KYC للفنيين والتجار", android: "لا", functions: "توثيق KYC", admin: "مراجعة" },
+    { role: "CONTENT_MANAGER", scopeAr: "إدارة الهوية الديناميكية والمحتوى والأسئلة الشائعة", android: "لا", functions: "تحديث brand_config والمحتوى", admin: "محتوى" },
     { role: "ADMIN", scopeAr: "إدارة تشغيلية عامة دون منح صلاحية OWNER", android: "مراقبة", functions: "إدارية", admin: "واسعة" },
     { role: "CUSTOMER", scopeAr: "الاستغاثة، السيارات، المحفظة الشخصية", android: "كامل (خاص)", functions: "محدود بحسابه", admin: "محظور" },
     { role: "TECHNICIAN", scopeAr: "استقبال بلاغات وطلب قطع غيار", android: "كامل (فني)", functions: "تحديث ميداني", admin: "محظور" },

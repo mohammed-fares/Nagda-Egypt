@@ -18,7 +18,11 @@ import com.example.data.SosRequest
 import com.example.data.SosStatus
 import com.example.data.SubscriptionTier
 import com.example.data.TechCandidate
+import com.example.data.InvoiceDoc
+import com.example.data.NagdaRepository
+import com.example.data.SharedTicketMessage
 import com.example.data.UiState
+import com.example.data.UnifiedSosTicket
 import com.example.data.UserProfile
 import com.example.data.Vehicle
 import com.example.data.WalletTransaction
@@ -68,6 +72,14 @@ class NagdaViewModel(
     val chatMessagesState: StateFlow<UiState<List<ChatMessage>>> = repository.observeChatMessages().asUiStateFlow()
     val campaignsState: StateFlow<UiState<List<MarketingCampaign>>> = repository.observeCampaigns().asUiStateFlow()
     val transactionsState: StateFlow<UiState<List<WalletTransaction>>> = repository.observeTransactions().asUiStateFlow()
+
+    val unifiedSosTicketsState: StateFlow<UiState<List<UnifiedSosTicket>>> =
+        (repository as? NagdaRepository)?.observeUnifiedSosTickets()?.asUiStateFlow()
+            ?: MutableStateFlow<UiState<List<UnifiedSosTicket>>>(UiState.Success(emptyList())).asStateFlow()
+
+    val invoicesState: StateFlow<UiState<List<InvoiceDoc>>> =
+        (repository as? NagdaRepository)?.observeMyInvoices()?.asUiStateFlow()
+            ?: MutableStateFlow<UiState<List<InvoiceDoc>>>(UiState.Success(emptyList())).asStateFlow()
 
     private val _selectedDistrict = MutableStateFlow("مدينة نصر")
     val selectedDistrict: StateFlow<String> = _selectedDistrict.asStateFlow()
@@ -283,26 +295,92 @@ class NagdaViewModel(
     ) {
         val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         val diagnosis = (_diagnosisState.value as? UiState.Success)?.data
+        val profile = (profileState.value as? UiState.Success)?.data
+        val nagdaRepo = repository as? NagdaRepository
         viewModelScope.launch {
-            repository.createSosRequest(
-                vehicleLabel = vehicleLabel,
-                districtName = _selectedDistrict.value,
-                landmark = landmark,
-                faultCategory = faultCategory,
-                descriptionText = descriptionText,
-                diagnosis = diagnosis,
-                currentWalletBalance = currentBalance,
-                latitude = latitude,
-                longitude = longitude,
-                locationLink = locationLink,
-                mediaSummary = mediaSummary,
-                obdCodes = obdCodes
-            ).onSuccess {
-                _snackbarEvents.tryEmit("بدأ البحث عن أقرب فني متخصص في ${_selectedDistrict.value}…")
-                _diagnosisState.value = UiState.Idle
-            }.onFailure {
-                _snackbarEvents.tryEmit("تعذر إرسال نداء الاستغاثة: ${it.localizedMessage}")
+            // Primary path: unified central sos_tickets via Cloud Function (with isolated OTP secret)
+            if (nagdaRepo != null) {
+                nagdaRepo.callCreateUnifiedSosTicket(
+                    customerName = profile?.displayName ?: currentDisplayName,
+                    customerPhone = profile?.phone.orEmpty(),
+                    brandModel = vehicleLabel,
+                    plateNumber = "غير محدد",
+                    lat = latitude ?: 30.05,
+                    lng = longitude ?: 31.34,
+                    address = landmark.ifBlank { _selectedDistrict.value },
+                    category = faultCategory,
+                    aiSummary = diagnosis?.diagnosisSummary ?: descriptionText
+                ).onSuccess { ticketId ->
+                    _snackbarEvents.tryEmit("تم إنشاء البلاغ الموحد #$ticketId في الخادم المركزي ✅")
+                    _diagnosisState.value = UiState.Idle
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit("تعذر إنشاء البلاغ عبر الخادم: ${err.localizedMessage}")
+                }
+            } else {
+                repository.createSosRequest(
+                    vehicleLabel = vehicleLabel,
+                    districtName = _selectedDistrict.value,
+                    landmark = landmark,
+                    faultCategory = faultCategory,
+                    descriptionText = descriptionText,
+                    diagnosis = diagnosis,
+                    currentWalletBalance = currentBalance,
+                    latitude = latitude,
+                    longitude = longitude,
+                    locationLink = locationLink,
+                    mediaSummary = mediaSummary,
+                    obdCodes = obdCodes
+                ).onSuccess {
+                    _snackbarEvents.tryEmit("بدأ البحث عن أقرب فني متخصص في ${_selectedDistrict.value}…")
+                    _diagnosisState.value = UiState.Idle
+                }.onFailure {
+                    _snackbarEvents.tryEmit("تعذر إرسال نداء الاستغاثة: ${it.localizedMessage}")
+                }
             }
+        }
+    }
+
+    /** Server-verified technician claim/transition on central sos_tickets (prevents double assignment). */
+    fun transitionUnifiedTicketAsServer(ticketId: String, nextStatus: SosStatus, note: String = "") {
+        val nagdaRepo = repository as? NagdaRepository ?: return
+        viewModelScope.launch {
+            nagdaRepo.callTransitionUnifiedTicket(ticketId, nextStatus, note)
+                .onSuccess { _snackbarEvents.tryEmit("تم تحديث حالة البلاغ إلى ${nextStatus.labelAr} ✅") }
+                .onFailure { _snackbarEvents.tryEmit("تعذر تحديث البلاغ: ${it.localizedMessage}") }
+        }
+    }
+
+    /** Send message to shared sos_tickets/{ticketId}/messages via server anti-fraud endpoint. */
+    fun sendUnifiedTicketMessage(ticketId: String, text: String) {
+        val nagdaRepo = repository as? NagdaRepository ?: return
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            nagdaRepo.callSendUnifiedTicketMessage(ticketId, text)
+                .onSuccess { flagged ->
+                    if (flagged) {
+                        _snackbarEvents.tryEmit("🛡️ تم حجب رقم هاتف أو رابط لحمايتك.")
+                    }
+                }
+                .onFailure { _snackbarEvents.tryEmit("تعذر إرسال الرسالة: ${it.localizedMessage}") }
+        }
+    }
+
+    fun observeUnifiedMessages(ticketId: String): Flow<List<SharedTicketMessage>>? =
+        (repository as? NagdaRepository)?.observeTicketMessages(ticketId)
+
+    /** Server-verified arrival OTP check & idempotent escrow release. */
+    fun verifyUnifiedArrivalOtp(ticketId: String, enteredOtp: String) {
+        val nagdaRepo = repository as? NagdaRepository ?: return
+        viewModelScope.launch {
+            nagdaRepo.verifyArrivalAndReleaseDeposit(ticketId, enteredOtp)
+                .onSuccess { verified ->
+                    if (verified) {
+                        _snackbarEvents.tryEmit("تم التحقق من رمز الوصول وصرف العربون عبر الخادم ✅")
+                    } else {
+                        _snackbarEvents.tryEmit("رمز الوصول غير صحيح.")
+                    }
+                }
+                .onFailure { _snackbarEvents.tryEmit("تعذر التحقق: ${it.localizedMessage}") }
         }
     }
 

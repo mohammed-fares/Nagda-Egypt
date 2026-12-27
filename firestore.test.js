@@ -346,3 +346,226 @@ test('AI_AGENT cannot delete users, read private OTP secrets, or elevate privile
   await assertFails(getDoc(doc(agentDb, 'approval_requests/app1')));
 });
 
+test('Shared sos_tickets/{ticketId}/messages isolates chat to owner + assigned verified tech + ops and blocks spoofing', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'sos_tickets/t_chat'), validSosTicket('t_chat', 'chat_cust', {
+      status: 'ASSIGNED',
+      assignedTechUid: 'chat_tech_ok',
+    }));
+  });
+
+  const ownerDb = testEnv.authenticatedContext('chat_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const assignedTechDb = testEnv.authenticatedContext('chat_tech_ok', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
+  const otherTechDb = testEnv.authenticatedContext('chat_tech_other', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
+  const otherCustDb = testEnv.authenticatedContext('chat_cust_other', { role: 'CUSTOMER' }).firestore(DB_ID);
+
+  // Owner sends valid message
+  await assertSucceeds(setDoc(doc(ownerDb, 'sos_tickets/t_chat/messages/m1'), {
+    messageId: 'm1',
+    ticketId: 't_chat',
+    senderUid: 'chat_cust',
+    senderRole: 'CUSTOMER',
+    text: 'أنا في انتظارك بجوار البنزينة',
+    messageType: 'TEXT',
+    flaggedFraud: false,
+    createdAt: serverTimestamp(),
+  }));
+
+  // Assigned verified tech reads & replies
+  await assertSucceeds(getDoc(doc(assignedTechDb, 'sos_tickets/t_chat/messages/m1')));
+  await assertSucceeds(setDoc(doc(assignedTechDb, 'sos_tickets/t_chat/messages/m2'), {
+    messageId: 'm2',
+    ticketId: 't_chat',
+    senderUid: 'chat_tech_ok',
+    senderRole: 'TECHNICIAN',
+    text: 'وصلت إلى الشارع الرئيسي',
+    messageType: 'TEXT',
+    flaggedFraud: false,
+    createdAt: serverTimestamp(),
+  }));
+
+  // Unassigned tech & unrelated customer CANNOT read or write chat
+  await assertFails(getDoc(doc(otherTechDb, 'sos_tickets/t_chat/messages/m1')));
+  await assertFails(getDoc(doc(otherCustDb, 'sos_tickets/t_chat/messages/m1')));
+  await assertFails(setDoc(doc(otherTechDb, 'sos_tickets/t_chat/messages/m_bad'), {
+    messageId: 'm_bad',
+    ticketId: 't_chat',
+    senderUid: 'chat_tech_other',
+    senderRole: 'TECHNICIAN',
+    text: 'Spoof attempt',
+    messageType: 'TEXT',
+    flaggedFraud: false,
+    createdAt: serverTimestamp(),
+  }));
+
+  // Owner CANNOT spoof senderRole or senderUid
+  await assertFails(setDoc(doc(ownerDb, 'sos_tickets/t_chat/messages/m_spoof'), {
+    messageId: 'm_spoof',
+    ticketId: 't_chat',
+    senderUid: 'chat_cust',
+    senderRole: 'ADMIN',
+    text: 'I am admin',
+    messageType: 'TEXT',
+    flaggedFraud: false,
+    createdAt: serverTimestamp(),
+  }));
+
+  // Messages cannot be deleted
+  await assertFails(deleteDoc(doc(ownerDb, 'sos_tickets/t_chat/messages/m1')));
+});
+
+test('kyc_submissions enforces UNDER_REVIEW creation only and blocks self-approval', async () => {
+  const techDb = testEnv.authenticatedContext('kyc_tech1', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const revDb = testEnv.authenticatedContext('kyc_rev1', { role: 'REVIEWER' }).firestore(DB_ID);
+
+  // Cannot self-approve VERIFIED
+  await assertFails(setDoc(doc(techDb, 'kyc_submissions/kyc_tech1'), {
+    uid: 'kyc_tech1',
+    professionalId: 'ID-987654',
+    specialties: ['بطارية'],
+    districts: ['مدينة نصر'],
+    status: 'VERIFIED',
+    submittedAt: serverTimestamp(),
+  }));
+
+  // Valid UNDER_REVIEW submission succeeds
+  await assertSucceeds(setDoc(doc(techDb, 'kyc_submissions/kyc_tech1'), {
+    uid: 'kyc_tech1',
+    professionalId: 'ID-987654',
+    specialties: ['بطارية'],
+    districts: ['مدينة نصر'],
+    status: 'UNDER_REVIEW',
+    submittedAt: serverTimestamp(),
+  }));
+
+  // Owner cannot update or delete after submission; reviewer can read
+  await assertFails(updateDoc(doc(techDb, 'kyc_submissions/kyc_tech1'), { status: 'VERIFIED' }));
+  await assertSucceeds(getDoc(doc(revDb, 'kyc_submissions/kyc_tech1')));
+});
+
+test('payments and invoices are strictly server-only writes and scoped to participants', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'invoices/inv_1'), {
+      invoiceId: 'inv_1',
+      ticketId: 't_inv',
+      customerUid: 'inv_cust',
+      technicianUid: 'inv_tech',
+      totalEgp: 500,
+    });
+  });
+
+  const custDb = testEnv.authenticatedContext('inv_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const techDb = testEnv.authenticatedContext('inv_tech', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
+  const strangerDb = testEnv.authenticatedContext('inv_other', { role: 'CUSTOMER' }).firestore(DB_ID);
+
+  await assertSucceeds(getDoc(doc(custDb, 'invoices/inv_1')));
+  await assertSucceeds(getDoc(doc(techDb, 'invoices/inv_1')));
+  await assertFails(getDoc(doc(strangerDb, 'invoices/inv_1')));
+  await assertFails(setDoc(doc(custDb, 'payments/pay_1'), { payerUid: 'inv_cust', amountEgp: 500 }));
+  await assertFails(setDoc(doc(techDb, 'invoices/inv_2'), { customerUid: 'inv_cust', totalEgp: 999 }));
+});
+
+test('phone_identities, active_sos_locks, and sos_waitlist enforce server-only writes and scoped reads', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'phone_identities/p201012345678'), {
+      e164: '+201012345678',
+      uid: 'p_owner',
+      accountRole: 'CUSTOMER',
+    });
+    await setDoc(doc(adminFs, 'active_sos_locks/p_owner'), {
+      ownerUid: 'p_owner',
+      activeTicketId: 't_wait1',
+      status: 'WAITING',
+    });
+    await setDoc(doc(adminFs, 'sos_waitlist/t_wait1'), {
+      ticketId: 't_wait1',
+      ownerUid: 'p_owner',
+      status: 'WAITING',
+    });
+    await setDoc(doc(adminFs, 'sos_tickets/t_wait1'), validSosTicket('t_wait1', 'p_owner', { status: 'WAITING' }));
+  });
+
+  const ownerDb = testEnv.authenticatedContext('p_owner', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const otherDb = testEnv.authenticatedContext('p_other', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('p_ops', { role: 'OPERATIONS' }).firestore(DB_ID);
+
+  await assertSucceeds(getDoc(doc(ownerDb, 'phone_identities/p201012345678')));
+  await assertFails(getDoc(doc(otherDb, 'phone_identities/p201012345678')));
+  await assertFails(setDoc(doc(ownerDb, 'phone_identities/p201099999999'), { e164: '+201099999999', uid: 'p_owner' }));
+
+  await assertSucceeds(getDoc(doc(ownerDb, 'active_sos_locks/p_owner')));
+  await assertFails(getDoc(doc(otherDb, 'active_sos_locks/p_owner')));
+  await assertFails(deleteDoc(doc(ownerDb, 'active_sos_locks/p_owner')));
+
+  await assertSucceeds(getDoc(doc(ownerDb, 'sos_waitlist/t_wait1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'sos_waitlist/t_wait1')));
+  await assertFails(getDoc(doc(otherDb, 'sos_waitlist/t_wait1')));
+
+  // Owner can cancel from WAITING
+  await assertSucceeds(updateDoc(doc(ownerDb, 'sos_tickets/t_wait1'), {
+    status: 'CANCELLED',
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+test('inventory_ledger and sandbox collections are strictly isolated and server-written', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'inventory_ledger/led_1'), {
+      merchantId: 'merch_1',
+      productId: 'p1',
+      deltaQty: -2,
+    });
+    await setDoc(doc(adminFs, 'sandbox_accounts/virt_1'), {
+      isVirtual: true,
+      environment: 'SANDBOX',
+      virtualRole: 'TECHNICIAN',
+    });
+    await setDoc(doc(adminFs, 'sandbox_events/ev_1'), {
+      isVirtual: true,
+      environment: 'SANDBOX',
+      scenario: 'BUSY_TECHNICIAN_WAITLIST',
+    });
+  });
+
+  const merchDb = testEnv.authenticatedContext('merch_1', { role: 'MERCHANT', verified: true }).firestore(DB_ID);
+  const custDb = testEnv.authenticatedContext('cust_1', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('ops_1', { role: 'OPERATIONS' }).firestore(DB_ID);
+  const audDb = testEnv.authenticatedContext('aud_1', { role: 'AUDITOR' }).firestore(DB_ID);
+
+  await assertSucceeds(getDoc(doc(merchDb, 'inventory_ledger/led_1')));
+  await assertFails(getDoc(doc(custDb, 'inventory_ledger/led_1')));
+  await assertFails(setDoc(doc(merchDb, 'inventory_ledger/led_2'), { merchantId: 'merch_1', deltaQty: 100 }));
+
+  // Sandbox MUST be invisible to real customers & merchants
+  await assertFails(getDoc(doc(custDb, 'sandbox_accounts/virt_1')));
+  await assertFails(getDoc(doc(merchDb, 'sandbox_events/ev_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'sandbox_accounts/virt_1')));
+  await assertSucceeds(getDoc(doc(audDb, 'sandbox_events/ev_1')));
+  await assertFails(setDoc(doc(opsDb, 'sandbox_events/ev_2'), { environment: 'SANDBOX' }));
+});
+
+test('system_settings configs readable by signed-in users, config_versions accessible to CONTENT_MANAGER, zero client writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'system_settings/dispatch_config'), { version: 1, maxTotalWaitSec: 900 });
+    await setDoc(doc(adminFs, 'system_settings/pricing_config'), { version: 1, baseDispatchFeeEgp: 150 });
+    await setDoc(doc(adminFs, 'system_settings/brand_config'), { version: 1, dynamic: { wordmarkAr: 'نجدة مصر' } });
+    await setDoc(doc(adminFs, 'config_versions/brand_config_v1'), { settingId: 'brand_config', version: 1 });
+  });
+
+  const custDb = testEnv.authenticatedContext('cfg_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const contentDb = testEnv.authenticatedContext('cfg_cm', { role: 'CONTENT_MANAGER' }).firestore(DB_ID);
+
+  await assertSucceeds(getDoc(doc(custDb, 'system_settings/dispatch_config')));
+  await assertSucceeds(getDoc(doc(custDb, 'system_settings/pricing_config')));
+  await assertSucceeds(getDoc(doc(custDb, 'system_settings/brand_config')));
+  await assertFails(setDoc(doc(custDb, 'system_settings/pricing_config'), { baseDispatchFeeEgp: 1 }));
+
+  await assertFails(getDoc(doc(custDb, 'config_versions/brand_config_v1')));
+  await assertSucceeds(getDoc(doc(contentDb, 'config_versions/brand_config_v1')));
+  await assertFails(setDoc(doc(contentDb, 'system_settings/brand_config'), { version: 2 }));
+});

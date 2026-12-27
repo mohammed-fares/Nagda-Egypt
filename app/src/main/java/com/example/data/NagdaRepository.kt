@@ -31,6 +31,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     )
 
     private val auth = Firebase.auth
+    val functionsClient = NagdaFunctionsClient()
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -734,7 +735,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         )
     }
 
-    // 4. تأكيد وصول الفني عبر مسح QR أو إدخال OTP -> يتم حصرياً عبر Cloud Function (verifyArrivalAndReleaseDeposit)
+    // 4. تأكيد وصول الفني عبر مسح QR أو إدخال OTP -> عبر دالة الخادم verifyArrivalAndReleaseDeposit
     suspend fun verifyArrivalAndReleaseDeposit(
         ticketId: String,
         enteredOtp: String
@@ -744,9 +745,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             if (ticketId.isBlank() || enteredOtp.trim().length != 4) {
                 return Result.success(false)
             }
-            Result.failure(
-                IllegalStateException("تحرير العربون وتأكيد الوصول يتم حصرياً عبر دالة الخادم verifyArrivalAndReleaseDeposit.")
-            )
+            functionsClient.verifyArrivalAndReleaseDeposit(ticketId, enteredOtp)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -861,6 +860,167 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
                 .logFirestoreErrors(OperationType.LIST, path, uid)
         )
     }
+
+    /** 10. الاستماع للبلاغات المفتوحة للفني الموثّق (تُحكم بقواعد Firestore عبر claim verified=true). */
+    fun observeAvailableSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = flow {
+        val uid = requireUserId()
+        val path = "sos_tickets"
+        emitAll(
+            db.collection(path)
+                .whereIn("status", listOf("NEW", "SEARCHING", "SEARCHING_TECH"))
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(30)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UnifiedSosTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    /** 11. الاستماع للبلاغات المسندة للفني الحالي. */
+    fun observeAssignedSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = flow {
+        val uid = requireUserId()
+        val path = "sos_tickets"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("assignedTechUid", uid)
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .limit(30)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UnifiedSosTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    /** 12. الاستماع للمحادثة المشتركة الخاصة بالبلاغ (sos_tickets/{ticketId}/messages). */
+    fun observeTicketMessages(ticketId: String): Flow<List<SharedTicketMessage>> = flow {
+        val uid = requireUserId()
+        if (ticketId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "sos_tickets/$ticketId/messages"
+        emitAll(
+            db.collection("sos_tickets").document(ticketId).collection("messages")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(SharedTicketMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    /** 13. الاستماع لفواتير العميل الصادرة من الخادم (invoices). */
+    fun observeMyInvoices(): Flow<List<InvoiceDoc>> = flow {
+        val uid = requireUserId()
+        val path = "invoices"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("customerUid", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(InvoiceDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun callCreateUnifiedSosTicket(
+        customerName: String,
+        customerPhone: String,
+        brandModel: String,
+        plateNumber: String,
+        lat: Double,
+        lng: Double,
+        address: String,
+        category: String,
+        aiSummary: String
+    ): Result<String> = functionsClient.createSosTicket(
+        customerName = customerName,
+        customerPhone = customerPhone,
+        brandModel = brandModel,
+        plateNumber = plateNumber,
+        lat = lat,
+        lng = lng,
+        address = address,
+        category = category,
+        aiSummary = aiSummary
+    )
+
+    suspend fun callTransitionUnifiedTicket(
+        ticketId: String,
+        nextStatus: SosStatus,
+        note: String = ""
+    ): Result<Unit> = functionsClient.transitionSosTicket(ticketId, nextStatus, note)
+
+    suspend fun callSendUnifiedTicketMessage(
+        ticketId: String,
+        rawText: String
+    ): Result<Boolean> {
+        val filtered = AntiFraudUtils.filterChatMessage(rawText)
+        return functionsClient.sendTicketMessage(ticketId, filtered.sanitized)
+    }
+
+    /** 14. الاستماع لإعدادات مدد الانتظار ورسالة عدم التوافر من لوحة التحكم. */
+    fun observeDispatchConfig(): Flow<DispatchConfigDoc> = flow {
+        val uid = requireUserId()
+        val path = "system_settings/dispatch_config"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snap -> snap.toObject(DispatchConfigDoc::class.java) ?: DispatchConfigDoc() }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    /** 15. الاستماع لإعدادات التسعير المركزية (المصدر الرسمي للأسعار). */
+    fun observePricingConfig(): Flow<PricingConfigDoc> = flow {
+        val uid = requireUserId()
+        val path = "system_settings/pricing_config"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snap -> snap.toObject(PricingConfigDoc::class.java) ?: PricingConfigDoc() }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    /** 16. الاستماع لإعدادات الهوية البصرية الديناميكية. */
+    fun observeBrandConfig(): Flow<BrandConfigDoc> = flow {
+        val uid = requireUserId()
+        val path = "system_settings/brand_config"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snap -> snap.toObject(BrandConfigDoc::class.java) ?: BrandConfigDoc() }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
+    suspend fun callReservePhoneIdentity(rawPhone: String, accountRole: String = "CUSTOMER"): Result<String> =
+        functionsClient.reservePhoneIdentity(rawPhone, accountRole)
+
+    suspend fun callUpdateTechnicianAvailability(
+        availabilityState: String,
+        districts: List<String> = emptyList(),
+        specialties: List<String> = emptyList(),
+        vehicleMode: String = ""
+    ): Result<String> =
+        functionsClient.updateTechnicianAvailability(availabilityState, districts, specialties, vehicleMode)
+
+    suspend fun callCreateMerchantOrderAtomic(
+        merchantId: String,
+        productId: String,
+        qty: Int,
+        relatedTicketId: String? = null,
+        idempotencyKey: String? = null
+    ): Result<String> =
+        functionsClient.createMerchantOrderAtomic(merchantId, productId, qty, relatedTicketId, idempotencyKey)
 
     companion object {
         val partnerWorkshops = listOf(
