@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "com-nagda-egypt",
+    "production": "com-nagda-egypt"
+  }
+}

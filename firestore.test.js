@@ -5,7 +5,7 @@ const {
   initializeTestEnvironment,
   assertSucceeds,
   assertFails,
-} = require('/usr/local/lib/node_modules/@firebase/rules-unit-testing');
+} = require('@firebase/rules-unit-testing');
 const {
   doc,
   getDoc,
@@ -13,10 +13,10 @@ const {
   updateDoc,
   deleteDoc,
   serverTimestamp,
-} = require('/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules/firebase/firestore');
+} = require('firebase/firestore');
 
-const PROJECT_ID = 'demo-no-project';
-const DB_ID = 'ai-studio-android-754b960c-dbd0-4eaa-a0a4-b3652f0691cc';
+const PROJECT_ID = 'demo-nagda-egypt';
+
 
 let testEnv;
 
@@ -28,7 +28,6 @@ before(async () => {
     firestore: {
       host,
       port: Number(portStr),
-      databaseId: DB_ID,
       rules: fs.readFileSync('firestore.rules', 'utf8'),
     },
   });
@@ -76,13 +75,13 @@ function validSosTicket(ticketId, ownerUid, extra = {}) {
 }
 
 test('Unauthenticated users cannot read or write profiles', async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore(DB_ID);
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(getDoc(doc(unauthDb, 'users/alice')));
   await assertFails(setDoc(doc(unauthDb, 'users/alice'), neutralProfile('alice')));
 });
 
 test('Owner can create neutral profile but cannot self-elevate role/KYC/balance', async () => {
-  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore();
   await assertFails(setDoc(doc(aliceDb, 'users/alice'), neutralProfile('alice', { preferredRole: 'ADMIN' })));
   await assertFails(setDoc(doc(aliceDb, 'users/alice'), neutralProfile('alice', { walletBalanceEgp: 5000 })));
   await assertSucceeds(setDoc(doc(aliceDb, 'users/alice'), neutralProfile('alice')));
@@ -94,9 +93,9 @@ test('Owner can create neutral profile but cannot self-elevate role/KYC/balance'
 
 test('Reviewer can update kycStatus only; cannot alter role or wallet', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(DB_ID), 'users/tech1'), neutralProfile('tech1', { preferredRole: 'TECHNICIAN' }));
+    await setDoc(doc(ctx.firestore(), 'users/tech1'), neutralProfile('tech1', { preferredRole: 'TECHNICIAN' }));
   });
-  const reviewerDb = testEnv.authenticatedContext('rev1', { role: 'REVIEWER' }).firestore(DB_ID);
+  const reviewerDb = testEnv.authenticatedContext('rev1', { role: 'REVIEWER' }).firestore();
   await assertSucceeds(updateDoc(doc(reviewerDb, 'users/tech1'), { kycStatus: 'VERIFIED', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(reviewerDb, 'users/tech1'), { preferredRole: 'ADMIN', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(reviewerDb, 'users/tech1'), { walletBalanceEgp: 999, updatedAt: serverTimestamp() }));
@@ -104,25 +103,25 @@ test('Reviewer can update kycStatus only; cannot alter role or wallet', async ()
 
 test('SUPER_ADMIN can delete user; regular ADMIN cannot', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(DB_ID), 'users/bob'), neutralProfile('bob'));
+    await setDoc(doc(ctx.firestore(), 'users/bob'), neutralProfile('bob'));
   });
-  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore(DB_ID);
-  const superDb = testEnv.authenticatedContext('sup1', { role: 'SUPER_ADMIN', admin: true }).firestore(DB_ID);
+  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore();
+  const superDb = testEnv.authenticatedContext('sup1', { role: 'SUPER_ADMIN', admin: true }).firestore();
   await assertFails(deleteDoc(doc(adminDb, 'users/bob')));
   await assertSucceeds(deleteDoc(doc(superDb, 'users/bob')));
 });
 
 test('Wallet ledger is strictly server-only for writes', async () => {
-  const aliceDb = testEnv.authenticatedContext('alice').firestore(DB_ID);
-  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore();
   await assertFails(setDoc(doc(aliceDb, 'users/alice/walletTransactions/tx1'), { title: 'Hack', amountEgp: 500, txType: 'TOPUP', referenceId: 'r1', createdAt: serverTimestamp() }));
   await assertFails(setDoc(doc(adminDb, 'users/alice/walletTransactions/tx1'), { title: 'Manual', amountEgp: 500, txType: 'TOPUP', referenceId: 'r1', createdAt: serverTimestamp() }));
 });
 
 test('SOS ticket blocks plaintext arrivalOtp on main doc and isolates secrets/arrival from technicians', async () => {
-  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const techDb = testEnv.authenticatedContext('tech1', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
-  const opsDb = testEnv.authenticatedContext('ops1', { role: 'OPERATIONS' }).firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore();
+  const techDb = testEnv.authenticatedContext('tech1', { role: 'TECHNICIAN', verified: true }).firestore();
+  const opsDb = testEnv.authenticatedContext('ops1', { role: 'OPERATIONS' }).firestore();
 
   // Plaintext OTP inside main sos_tickets document is REJECTED
   await assertFails(setDoc(doc(aliceDb, 'sos_tickets/t_bad'), validSosTicket('t_bad', 'alice', {
@@ -147,8 +146,8 @@ test('SOS ticket blocks plaintext arrivalOtp on main doc and isolates secrets/ar
 });
 
 test('FCM device tokens and notifications inbox enforce owner scoping', async () => {
-  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const bobDb = testEnv.authenticatedContext('bob', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore();
+  const bobDb = testEnv.authenticatedContext('bob', { role: 'CUSTOMER' }).firestore();
 
   await assertSucceeds(setDoc(doc(aliceDb, 'users/alice/devices/dev_1'), {
     token: 'fcm_token_placeholder_1234567890',
@@ -161,15 +160,15 @@ test('FCM device tokens and notifications inbox enforce owner scoping', async ()
   // Notifications cannot be created by clients
   await assertFails(setDoc(doc(aliceDb, 'users/alice/notifications/n1'), { title: 'Spoof', read: false }));
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(DB_ID), 'users/alice/notifications/n1'), { title: 'Update', body: 'Safe', read: false });
+    await setDoc(doc(ctx.firestore(), 'users/alice/notifications/n1'), { title: 'Update', body: 'Safe', read: false });
   });
   await assertSucceeds(updateDoc(doc(aliceDb, 'users/alice/notifications/n1'), { read: true, readAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(aliceDb, 'users/alice/notifications/n1'), { title: 'Tampered' }));
 });
 
 test('Merchant cloud products/orders/invoices enforce merchant ownership and server-only invoices', async () => {
-  const merchantDb = testEnv.authenticatedContext('m1', { role: 'MERCHANT', verified: true }).firestore(DB_ID);
-  const buyerDb = testEnv.authenticatedContext('b1', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const merchantDb = testEnv.authenticatedContext('m1', { role: 'MERCHANT', verified: true }).firestore();
+  const buyerDb = testEnv.authenticatedContext('b1', { role: 'CUSTOMER' }).firestore();
 
   await assertSucceeds(setDoc(doc(merchantDb, 'merchants/m1/products/p1'), {
     name: 'Battery 70A',
@@ -193,14 +192,14 @@ test('Merchant cloud products/orders/invoices enforce merchant ownership and ser
 
 test('Audit logs and contact inquiries are strictly server-only for writes', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminFs = ctx.firestore(DB_ID);
+    const adminFs = ctx.firestore();
     await setDoc(doc(adminFs, 'audit_logs/a1'), { actorUid: 'sys', action: 'TEST', targetPath: 'users/c1', createdAt: serverTimestamp() });
     await setDoc(doc(adminFs, 'contact_inquiries/i1'), { name: 'User', email: 'u@e.com', message: 'Hello world', status: 'NEW', createdAt: serverTimestamp() });
   });
 
-  const customerDb = testEnv.authenticatedContext('audit_cust_1', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const supportDb = testEnv.authenticatedContext('audit_supp_1', { role: 'SUPPORT' }).firestore(DB_ID);
-  const financeDb = testEnv.authenticatedContext('audit_fin_1', { role: 'FINANCE' }).firestore(DB_ID);
+  const customerDb = testEnv.authenticatedContext('audit_cust_1', { role: 'CUSTOMER' }).firestore();
+  const supportDb = testEnv.authenticatedContext('audit_supp_1', { role: 'SUPPORT' }).firestore();
+  const financeDb = testEnv.authenticatedContext('audit_fin_1', { role: 'FINANCE' }).firestore();
 
   await assertFails(setDoc(doc(customerDb, 'audit_logs/a2'), { action: 'SPOOF' }));
   await assertFails(getDoc(doc(customerDb, 'audit_logs/a1')));
@@ -211,8 +210,8 @@ test('Audit logs and contact inquiries are strictly server-only for writes', asy
 });
 
 test('Marketing campaigns remain Admin-only', async () => {
-  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore(DB_ID);
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore();
+  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore();
   const camp = {
     topic: 'Winter Check',
     platform: 'Meta',
@@ -233,7 +232,7 @@ test('Marketing campaigns remain Admin-only', async () => {
 
 test('Command Center collections allow employee/auditor read, deny customer read and all client writes', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminFs = ctx.firestore(DB_ID);
+    const adminFs = ctx.firestore();
     await setDoc(doc(adminFs, 'org_departments/executive'), { id: 'executive', nameAr: 'الإدارة' });
     await setDoc(doc(adminFs, 'ai_agents/ceo_agent'), { id: 'ceo_agent', role: 'AI_AGENT' });
     await setDoc(doc(adminFs, 'command_orders/cmd1'), { rawCommand: 'test', status: 'NEW' });
@@ -244,10 +243,10 @@ test('Command Center collections allow employee/auditor read, deny customer read
     await setDoc(doc(adminFs, 'legal_risk_cases/r1'), { severity: 'HIGH', title: 'Dispute' });
   });
 
-  const custDb = testEnv.authenticatedContext('cc_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const empDb = testEnv.authenticatedContext('cc_emp', { role: 'EMPLOYEE' }).firestore(DB_ID);
-  const audDb = testEnv.authenticatedContext('cc_aud', { role: 'AUDITOR' }).firestore(DB_ID);
-  const ownerDb = testEnv.authenticatedContext('cc_owner', { role: 'OWNER', admin: true }).firestore(DB_ID);
+  const custDb = testEnv.authenticatedContext('cc_cust', { role: 'CUSTOMER' }).firestore();
+  const empDb = testEnv.authenticatedContext('cc_emp', { role: 'EMPLOYEE' }).firestore();
+  const audDb = testEnv.authenticatedContext('cc_aud', { role: 'AUDITOR' }).firestore();
+  const ownerDb = testEnv.authenticatedContext('cc_owner', { role: 'OWNER', admin: true }).firestore();
 
   // Customer denied everywhere in Command Center
   await assertFails(getDoc(doc(custDb, 'org_departments/executive')));
@@ -281,7 +280,7 @@ test('Command Center collections allow employee/auditor read, deny customer read
 
 test('device_commands allows only target device EXECUTED/FAILED ack and blocks payload tampering', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminFs = ctx.firestore(DB_ID);
+    const adminFs = ctx.firestore();
     await setDoc(doc(adminFs, 'device_commands/dc1'), {
       targetUid: 'dev_user_1',
       commandType: 'SYNC_DATA',
@@ -289,8 +288,8 @@ test('device_commands allows only target device EXECUTED/FAILED ack and blocks p
     });
   });
 
-  const targetDb = testEnv.authenticatedContext('dev_user_1', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const otherDb = testEnv.authenticatedContext('dev_user_2', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const targetDb = testEnv.authenticatedContext('dev_user_1', { role: 'CUSTOMER' }).firestore();
+  const otherDb = testEnv.authenticatedContext('dev_user_2', { role: 'CUSTOMER' }).firestore();
 
   // Other user cannot read or update
   await assertFails(getDoc(doc(otherDb, 'device_commands/dc1')));
@@ -311,16 +310,16 @@ test('device_commands allows only target device EXECUTED/FAILED ack and blocks p
 
 test('app_remote_config/global allows signed-in read and blocks all client writes', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminFs = ctx.firestore(DB_ID);
+    const adminFs = ctx.firestore();
     await setDoc(doc(adminFs, 'app_remote_config/global'), {
       maintenanceMode: false,
       minSupportedVersion: '1.0',
     });
   });
 
-  const unauthDb = testEnv.unauthenticatedContext().firestore(DB_ID);
-  const aliceDb = testEnv.authenticatedContext('rc_alice', { role: 'CUSTOMER' }).firestore(DB_ID);
-  const ownerDb = testEnv.authenticatedContext('rc_owner', { role: 'OWNER', admin: true }).firestore(DB_ID);
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext('rc_alice', { role: 'CUSTOMER' }).firestore();
+  const ownerDb = testEnv.authenticatedContext('rc_owner', { role: 'OWNER', admin: true }).firestore();
 
   await assertFails(getDoc(doc(unauthDb, 'app_remote_config/global')));
   await assertSucceeds(getDoc(doc(aliceDb, 'app_remote_config/global')));
@@ -330,7 +329,7 @@ test('app_remote_config/global allows signed-in read and blocks all client write
 
 test('AI_AGENT cannot delete users, read private OTP secrets, or elevate privileges', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminFs = ctx.firestore(DB_ID);
+    const adminFs = ctx.firestore();
     await setDoc(doc(adminFs, 'users/vic1'), neutralProfile('vic1'));
     await setDoc(doc(adminFs, 'sos_tickets/t_sec/secrets/arrival'), {
       ownerUid: 'vic1',
@@ -339,7 +338,7 @@ test('AI_AGENT cannot delete users, read private OTP secrets, or elevate privile
     });
   });
 
-  const agentDb = testEnv.authenticatedContext('agent_ceo', { role: 'AI_AGENT' }).firestore(DB_ID);
+  const agentDb = testEnv.authenticatedContext('agent_ceo', { role: 'AI_AGENT' }).firestore();
   await assertFails(deleteDoc(doc(agentDb, 'users/vic1')));
   await assertFails(getDoc(doc(agentDb, 'sos_tickets/t_sec/secrets/arrival')));
   await assertFails(updateDoc(doc(agentDb, 'users/vic1'), { preferredRole: 'OWNER', updatedAt: serverTimestamp() }));

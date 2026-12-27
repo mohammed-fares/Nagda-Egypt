@@ -6,6 +6,7 @@ const {
   SOCIAL_PLATFORMS,
   analyzeArabicCommand,
   canTransitionWorkflow,
+  approvalGateAllowsTransition,
   isSafeDeviceCommand,
   isOwnerRole,
 } = require("./commandEngine");
@@ -242,6 +243,33 @@ function createCommandCenterHandlers({ db, getCallerRole, writeAuditLog, sendSaf
       if (!canTransitionWorkflow(current, target)) {
         throw new HttpsError("failed-precondition", `Cannot transition task from ${current} to ${target}.`);
       }
+
+      // Fail closed: a task waiting for owner approval cannot be started or completed
+      // until every approval attached to its command order is explicitly APPROVED.
+      if (String(current).toUpperCase() === "WAITING_APPROVAL" && target !== "CANCELLED") {
+        const orderId = snap.data().orderId;
+        if (!isValidId(orderId)) {
+          throw new HttpsError("failed-precondition", "Approval-gated task is missing its command order.");
+        }
+        const orderSnap = await tx.get(db().collection("command_orders").doc(orderId));
+        if (!orderSnap.exists) {
+          throw new HttpsError("failed-precondition", "Approval-gated command order was not found.");
+        }
+        const approvalIds = orderSnap.data().approvalIds;
+        if (!Array.isArray(approvalIds) || approvalIds.length === 0 || approvalIds.some((id) => !isValidId(id))) {
+          throw new HttpsError("failed-precondition", "Command order has no valid owner approval records.");
+        }
+        const approvalSnaps = await Promise.all(
+          approvalIds.map((id) => tx.get(db().collection("approval_requests").doc(id)))
+        );
+        const approvalStatuses = approvalSnaps.map((approval) =>
+          approval.exists ? approval.data().status : "MISSING"
+        );
+        if (!approvalGateAllowsTransition(current, target, approvalStatuses)) {
+          throw new HttpsError("permission-denied", "Owner approval is required before this task can proceed.");
+        }
+      }
+
       tx.update(ref, {
         status: target,
         lastComment: String(comment || "").slice(0, 300),

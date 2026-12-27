@@ -12,9 +12,8 @@ const { isTerminalSosStatus, buildCorrelationId } = require("./platformEngine");
 const { createPlatformControlHandlers } = require("./platformControl");
 const { createSimulationCenterHandlers } = require("./simulationCenter");
 
-admin.initializeApp();
-
-const DATABASE_ID = "ai-studio-android-754b960c-dbd0-4eaa-a0a4-b3652f0691cc";
+const FIREBASE_PROJECT_ID = "com-nagda-egypt";
+admin.initializeApp({ projectId: FIREBASE_PROJECT_ID });
 const INITIAL_ADMIN_EMAIL = "mf.z.hussein.pal@gmail.com";
 
 const ALLOWED_ROLES = new Set([
@@ -63,7 +62,7 @@ const SOS_TRANSITIONS = {
 const OTP_REDACT_REGEX = /\b\d{4,6}\b/g;
 
 function db() {
-  return getFirestore(DATABASE_ID);
+  return getFirestore();
 }
 
 function assertSignedIn(request) {
