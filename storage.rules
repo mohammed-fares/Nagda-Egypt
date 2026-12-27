@@ -1,0 +1,66 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        request.auth.token.get('role', '') == 'ADMIN'
+      );
+    }
+    function owns(uid) { return signedIn() && request.auth.uid == uid; }
+    function validImage(maxBytes) {
+      return request.resource != null &&
+        request.resource.size <= maxBytes &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+    function validVideo(maxBytes) {
+      return request.resource != null &&
+        request.resource.size <= maxBytes &&
+        request.resource.contentType.matches('video/(mp4|quicktime|webm)');
+    }
+    function validDocument(maxBytes) {
+      return request.resource != null &&
+        request.resource.size <= maxBytes &&
+        request.resource.contentType.matches('(image/(jpeg|png|pdf)|application/pdf)');
+    }
+
+    // Profile images: private to their owner; admins may moderate.
+    match /users/{uid}/profiles/{fileName} {
+      allow read: if owns(uid) || isAdmin();
+      allow create, update: if owns(uid) && validImage(5 * 1024 * 1024);
+      allow delete: if owns(uid) || isAdmin();
+    }
+
+    // SOS evidence remains scoped to the customer who owns the ticket namespace.
+    match /users/{uid}/sos/{ticketId}/images/{fileName} {
+      allow read: if owns(uid) || isAdmin();
+      allow create, update: if owns(uid) && validImage(12 * 1024 * 1024);
+      allow delete: if owns(uid) || isAdmin();
+    }
+    match /users/{uid}/sos/{ticketId}/videos/{fileName} {
+      allow read: if owns(uid) || isAdmin();
+      allow create, update: if owns(uid) && validVideo(50 * 1024 * 1024);
+      allow delete: if owns(uid) || isAdmin();
+    }
+
+    // Technician KYC documents are private; owner upload and admin review only.
+    match /technicians/{uid}/documents/{fileName} {
+      allow read: if owns(uid) || isAdmin();
+      allow create, update: if owns(uid) && validDocument(10 * 1024 * 1024);
+      allow delete: if isAdmin();
+    }
+
+    // Merchant product images.
+    match /merchants/{uid}/products/{fileName} {
+      allow read: if owns(uid) || isAdmin();
+      allow create, update: if owns(uid) && validImage(8 * 1024 * 1024);
+      allow delete: if owns(uid) || isAdmin();
+    }
+
+    // No public bucket access and no unrecognized path access.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
