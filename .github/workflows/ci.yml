@@ -2,7 +2,7 @@ name: Nagda Egypt CI
 
 on:
   push:
-    branches: [ main, master, "feature/**" ]
+    branches: [ main, master, "feature/**", "build/**" ]
   pull_request:
     branches: [ main, master ]
 
@@ -34,8 +34,28 @@ jobs:
       - name: Check Gradle wrapper
         run: chmod +x gradlew
 
+      - name: Create ephemeral CI debug signing key
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Compile Debug & Run Unit/Robolectric Tests
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Upload installable debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nagda-egypt-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
   backend-and-web-verify:
     name: Cloud Functions, Firestore Rules & Web Portals Check
