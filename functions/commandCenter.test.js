@@ -8,6 +8,7 @@ const {
   SOCIAL_PLATFORMS,
   analyzeArabicCommand,
   canTransitionWorkflow,
+  approvalGateAllowsTransition,
   isSafeDeviceCommand,
   isOwnerRole,
 } = require("./commandEngine");
@@ -109,4 +110,12 @@ test("Only OWNER and SUPER_ADMIN satisfy isOwnerRole gate", () => {
   assert.equal(isOwnerRole("ADMIN"), false);
   assert.equal(isOwnerRole("AI_AGENT"), false);
   assert.equal(isOwnerRole("EMPLOYEE"), false);
+});
+
+test("Waiting-approval tasks cannot advance until every owner approval is approved", () => {
+  assert.equal(approvalGateAllowsTransition("WAITING_APPROVAL", "IN_PROGRESS", ["PENDING"]), false);
+  assert.equal(approvalGateAllowsTransition("WAITING_APPROVAL", "COMPLETED", ["APPROVED", "REJECTED"]), false);
+  assert.equal(approvalGateAllowsTransition("WAITING_APPROVAL", "IN_PROGRESS", ["APPROVED", "APPROVED"]), true);
+  assert.equal(approvalGateAllowsTransition("WAITING_APPROVAL", "CANCELLED", ["PENDING"]), true);
+  assert.equal(approvalGateAllowsTransition("ASSIGNED", "IN_PROGRESS", []), true);
 });
