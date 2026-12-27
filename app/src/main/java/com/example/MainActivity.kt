@@ -5,14 +5,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Chat
@@ -78,6 +81,7 @@ import com.example.data.NagdaRepository
 import com.example.data.UiState
 import com.example.ui.NagdaViewModel
 import com.example.ui.components.ActiveEditionTopBar
+import com.example.ui.components.RegisteredMerchantListing
 import com.example.ui.screens.ChatInboxScreen
 import com.example.ui.screens.ControlPanelScreen
 import com.example.ui.screens.CustomerSosScreen
@@ -177,11 +181,13 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
         )
     }
     var verifiedIsAdmin by remember { mutableStateOf(false) }
+    var verifiedRoleState by remember { mutableStateOf("CUSTOMER") }
 
     LaunchedEffect(currentUser?.uid, selectedEdition) {
         val u = currentUser
         if (u == null) {
             verifiedIsAdmin = false
+            verifiedRoleState = "CUSTOMER"
         } else {
             val verifiedRole = try {
                 val token = u.getIdToken(false).await()
@@ -194,6 +200,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
             } catch (_: Exception) {
                 "CUSTOMER"
             }
+            verifiedRoleState = verifiedRole
             verifiedIsAdmin = verifiedRole == "ADMIN" || verifiedRole == "SUPER_ADMIN"
             NagdaMessagingService.syncCurrentFcmToken(context, role = verifiedRole)
         }
@@ -254,6 +261,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                             sessionKey = uid,
                             isGuestMode = false,
                             verifiedIsAdmin = verifiedIsAdmin,
+                            verifiedRole = verifiedRoleState,
                             edition = if (selectedEdition == AppEdition.ADMIN && !verifiedIsAdmin) AppEdition.CUSTOMER else selectedEdition,
                             isDarkMono = isDarkMono,
                             isEnglish = isEnglish,
@@ -274,6 +282,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                             sessionKey = "guest_local",
                             isGuestMode = true,
                             verifiedIsAdmin = false,
+                            verifiedRole = "GUEST",
                             edition = selectedEdition,
                             isDarkMono = isDarkMono,
                             isEnglish = isEnglish,
@@ -387,6 +396,7 @@ private fun NagdaMainShell(
     sessionKey: String,
     isGuestMode: Boolean,
     verifiedIsAdmin: Boolean,
+    verifiedRole: String,
     edition: AppEdition,
     isDarkMono: Boolean,
     isEnglish: Boolean,
@@ -415,16 +425,26 @@ private fun NagdaMainShell(
                 NagdaViewModel(
                     repository = repo,
                     aiService = NagdaAiService(),
-                    currentDisplayName = userDisplayName
+                    currentDisplayName = userDisplayName,
+                    initialEdition = edition,
+                    initialVerifiedRole = verifiedRole
                 )
             }
         }
     )
 
+    LaunchedEffect(edition, verifiedRole) {
+        viewModel.setActiveSessionContext(edition, verifiedRole)
+    }
+
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val vehiclesState by viewModel.vehiclesState.collectAsStateWithLifecycle()
-    val sosState by viewModel.sosRequestsState.collectAsStateWithLifecycle()
-    val chatState by viewModel.chatMessagesState.collectAsStateWithLifecycle()
+    val sosState by viewModel.displaySosRequestsState.collectAsStateWithLifecycle()
+    val chatState by viewModel.displayChatMessagesState.collectAsStateWithLifecycle()
+    val invoicesState by viewModel.invoicesState.collectAsStateWithLifecycle()
+    val merchantProductsState by viewModel.merchantProductsState.collectAsStateWithLifecycle()
+    val merchantOrdersState by viewModel.merchantOrdersState.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
     val campaignsState by viewModel.campaignsState.collectAsStateWithLifecycle()
     val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
     val selectedDistrict by viewModel.selectedDistrict.collectAsStateWithLifecycle()
@@ -449,6 +469,34 @@ private fun NagdaMainShell(
     val vehicles = (vehiclesState as? UiState.Success)?.data.orEmpty()
     val sosRequests = (sosState as? UiState.Success)?.data.orEmpty()
     val chatMessages = (chatState as? UiState.Success)?.data.orEmpty()
+    val invoices = (invoicesState as? UiState.Success)?.data.orEmpty()
+    val merchantProducts = (merchantProductsState as? UiState.Success)?.data.orEmpty()
+    val merchantOrders = (merchantOrdersState as? UiState.Success)?.data.orEmpty()
+    val cloudMerchantListings = remember(merchantProducts, sessionKey, isGuestMode) {
+        if (isGuestMode) {
+            emptyList()
+        } else {
+            merchantProducts.filter { it.stockQty > 0L }.map { p ->
+                RegisteredMerchantListing(
+                    id = "cloud_${sessionKey}_${p.id}",
+                    storeName = "متجر معتمد",
+                    ownerName = "تاجر نجدة مصر",
+                    district = "القاهرة الكبرى",
+                    distanceLabel = "متاح سحابياً",
+                    rating = 4.9,
+                    hasVatInvoice = true,
+                    partName = p.name,
+                    oemCode = p.oemCode,
+                    compatibleCars = p.compatibleCars,
+                    condition = p.condition,
+                    priceEgp = p.priceEgp.toInt(),
+                    stockQty = p.stockQty.toInt(),
+                    merchantId = sessionKey,
+                    productId = p.id
+                )
+            }
+        }
+    }
     val campaigns = (campaignsState as? UiState.Success)?.data.orEmpty()
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
 
@@ -584,6 +632,34 @@ private fun NagdaMainShell(
                         onToggleCurrency = onToggleCurrency
                     )
 
+                    if (syncErrorMessage != null && !isGuestMode) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth().testTag("sync_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = syncErrorMessage.orEmpty(),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = viewModel::retrySync,
+                                    modifier = Modifier.testTag("sync_retry_button")
+                                ) {
+                                    Text("إعادة المحاولة", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         when (activeTab.id) {
                             "sos" -> CustomerSosScreen(
@@ -600,7 +676,9 @@ private fun NagdaMainShell(
                                 onEscalateDelay = viewModel::flagDelayedIncident,
                                 onSendChat = { reqId, text -> viewModel.sendProtectedChat(reqId, "CUSTOMER", text) },
                                 onRateTicket = viewModel::rateTicket,
-                                onNotify = viewModel::notifyMessage
+                                onNotify = viewModel::notifyMessage,
+                                invoices = invoices,
+                                onOpenChatTicket = viewModel::selectActiveChatTicket
                             )
                             "tech" -> TechnicianProScreen(
                                 profile = profile,
@@ -618,13 +696,25 @@ private fun NagdaMainShell(
                                 onSelectTier = viewModel::selectSubscriptionTier,
                                 onTopUpWallet = viewModel::topUpWallet,
                                 onWithdrawWallet = viewModel::withdrawWallet,
-                                onNotify = viewModel::notifyMessage
+                                onNotify = viewModel::notifyMessage,
+                                onOpenChatTicket = viewModel::selectActiveChatTicket,
+                                onToggleAvailability = viewModel::updateTechnicianAvailability,
+                                cloudMerchantListings = cloudMerchantListings,
+                                onCreateAtomicMerchantOrder = { mId, pId, qty, tId, cb ->
+                                    viewModel.createMerchantOrderAtomic(mId, pId, qty, tId, cb)
+                                }
                             )
                             "merchant" -> MerchantPosScreen(
                                 currencyCode = currencyCode,
                                 isEnglish = isEnglish,
                                 onToggleCurrency = onToggleCurrency,
-                                onNotify = viewModel::notifyMessage
+                                onNotify = viewModel::notifyMessage,
+                                isGuestMode = isGuestMode,
+                                merchantUid = if (isGuestMode) null else sessionKey,
+                                cloudProducts = merchantProducts,
+                                cloudOrders = merchantOrders,
+                                onSyncProduct = viewModel::syncMerchantProduct,
+                                onUpdateOrderStatus = viewModel::updateMerchantOrderStatus
                             )
                             "ops" -> ControlPanelScreen(
                                 sosRequests = sosRequests,
@@ -645,7 +735,8 @@ private fun NagdaMainShell(
                                 edition = edition,
                                 sosRequests = sosRequests,
                                 chatMessages = chatMessages,
-                                onSendChat = { reqId, role, text -> viewModel.sendProtectedChat(reqId, role, text) }
+                                onSendChat = { reqId, role, text -> viewModel.sendProtectedChat(reqId, role, text) },
+                                onOpenThread = viewModel::selectActiveChatTicket
                             )
                             "garage" -> ProfileScreen(
                                 edition = edition,
@@ -692,7 +783,8 @@ private fun NagdaMainShell(
                                     } else {
                                         viewModel.topUpWallet(500L)
                                     }
-                                }
+                                },
+                                invoices = invoices
                             )
                         }
                     }

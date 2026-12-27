@@ -108,6 +108,7 @@ import com.example.data.AppConfigStore
 import com.example.data.AppEdition
 import com.example.data.ChatMessage
 import com.example.data.ExtendedProfileStore
+import com.example.data.InvoiceDoc
 import com.example.data.SosRequest
 import com.example.data.SosStatus
 import com.example.data.TechCandidate
@@ -189,7 +190,9 @@ fun CustomerSosScreen(
     onEscalateDelay: (SosRequest) -> Unit,
     onSendChat: (requestId: String, text: String) -> Unit,
     onRateTicket: (requestId: String, rating: Int, comment: String) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    invoices: List<InvoiceDoc> = emptyList(),
+    onOpenChatTicket: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var selectedFault by remember { mutableStateOf("ميكانيكا") }
@@ -215,16 +218,27 @@ fun CustomerSosScreen(
     val activeDistrict = CAIRO_DISTRICTS.firstOrNull { it.nameAr == selectedDistrict } ?: CAIRO_DISTRICTS.first()
     val activeVehicleLabel = vehicles.firstOrNull()?.fullLabel ?: "سيارة ملاكي (أضف سيارتك من تبويب المركبات)"
 
+    val waitingTicket = sosRequests.firstOrNull { it.statusEnum == SosStatus.WAITING }
     val searchingTicket = sosRequests.firstOrNull { it.statusEnum == SosStatus.SEARCHING }
     val activeTicket = sosRequests.firstOrNull {
-        it.statusEnum == SosStatus.ASSIGNED || it.statusEnum == SosStatus.ARRIVED
+        it.statusEnum == SosStatus.ASSIGNED ||
+            it.statusEnum == SosStatus.ACCEPTED ||
+            it.statusEnum == SosStatus.ARRIVED ||
+            it.statusEnum == SosStatus.IN_PROGRESS
     }
     val latestCompleted = sosRequests.firstOrNull { it.statusEnum == SosStatus.COMPLETED }
+    val latestInvoice = remember(invoices, latestCompleted?.id) {
+        latestCompleted?.let { done -> invoices.firstOrNull { it.ticketId == done.id } }
+    }
 
     LaunchedEffect(searchingTicket?.id) {
         if (searchingTicket != null) {
             countdownMinimized = false
         }
+    }
+
+    LaunchedEffect(chatForRequestId) {
+        chatForRequestId?.let { onOpenChatTicket?.invoke(it) }
     }
 
     // --- GPS Permission & Auto-Location ---
@@ -575,6 +589,57 @@ fun CustomerSosScreen(
                     onTriggerSos = { showSmartDiagnosis = true },
                     buttonSize = 176.dp
                 )
+            }
+        }
+
+        // Waitlist banner when all verified technicians are currently busy (central server status = WAITING)
+        if (waitingTicket != null) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PremiumGoldSoft),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.3.dp, PremiumGold),
+                    modifier = Modifier.fillMaxWidth().testTag("customer_waiting_ticket_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "طلبك محفوظ في قائمة الانتظار",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MonoBlack
+                            )
+                            StatusPill("WAITING", PremiumGoldDark, MonoWhite)
+                        }
+                        Text(
+                            text = waitingTicket.aiSafetyTip?.takeIf { it.isNotBlank() }
+                                ?: "جميع الفنيين المعتمدين مشغولون حالياً، سيصلك أول فني متاح تلقائياً بمجرد تحرره.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MonoBlack.copy(alpha = 0.85f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { chatForRequestId = waitingTicket.id },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("متابعة المحادثة")
+                            }
+                            OutlinedButton(
+                                onClick = { onCancelSearch(waitingTicket) },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("إلغاء الطلب", color = EmergencyRed)
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1055,6 +1120,7 @@ fun CustomerSosScreen(
             item {
                 CompletedWarrantyCard(
                     ticket = latestCompleted,
+                    invoice = latestInvoice,
                     onRateClick = { ratingForRequestId = latestCompleted.id }
                 )
             }
@@ -1144,7 +1210,7 @@ private fun ActiveSosTrackingCard(
     val techRatingAvg = remember(context, ticket.id) {
         AppConfigStore(context).averageRatingFor("CUSTOMER_TO_TECH", 4.9)
     }
-    val isArrived = ticket.statusEnum == SosStatus.ARRIVED
+    val isArrived = ticket.statusEnum == SosStatus.ARRIVED || ticket.statusEnum == SosStatus.IN_PROGRESS
     val etaMin = (ticket.assignedTechEtaMin ?: ticket.slaDeadlineMinutes).toInt()
     var showFullDetails by remember(ticket.id) { mutableStateOf(false) }
 
@@ -1550,6 +1616,7 @@ private fun AiDiagnosisResultCard(result: AiDiagnosisResult) {
 @Composable
 private fun CompletedWarrantyCard(
     ticket: SosRequest,
+    invoice: InvoiceDoc? = null,
     onRateClick: () -> Unit
 ) {
     Card(
@@ -1560,12 +1627,24 @@ private fun CompletedWarrantyCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Verified, contentDescription = null, tint = OasisEmerald)
-                Text("فاتورة إلكترونية • ضمان 7 أيام سارٍ", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (invoice != null) "فاتورة رسمية #${invoice.invoiceId.takeLast(6)} • ضمان 7 أيام"
+                    else "فاتورة إلكترونية • ضمان 7 أيام سارٍ",
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
+            val totalDisplay = invoice?.totalEgp ?: (ticket.repairTotalEgp + ticket.dispatchFeeEgp)
             Text(
-                text = "${ticket.vehicleLabel} • ${ticket.faultCategory} • الإجمالي: ${ticket.repairTotalEgp + ticket.dispatchFeeEgp} ج.م",
+                text = "${ticket.vehicleLabel} • ${ticket.faultCategory} • الإجمالي: $totalDisplay ج.م",
                 style = MaterialTheme.typography.bodyMedium
             )
+            if (invoice != null) {
+                Text(
+                    text = "إصلاح: ${invoice.repairAmountEgp} ج.م • قطع غيار: ${invoice.partsAmountEgp} ج.م • عربون: ${invoice.depositAmountEgp} ج.م • ضريبة: ${invoice.vatEgp} ج.م",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (ticket.customerRating != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Star, contentDescription = null, tint = RescueAmber, modifier = Modifier.size(18.dp))

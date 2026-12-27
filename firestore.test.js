@@ -569,3 +569,80 @@ test('system_settings configs readable by signed-in users, config_versions acces
   await assertSucceeds(getDoc(doc(contentDb, 'config_versions/brand_config_v1')));
   await assertFails(setDoc(doc(contentDb, 'system_settings/brand_config'), { version: 2 }));
 });
+
+test('Virtual Users, Simulation Scenarios, Demo Orders strictly isolated from real users and server-only writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'virtual_users/vu_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false, simulationRole: 'CUSTOMER' });
+    await setDoc(doc(adminFs, 'virtual_user_sessions/vs_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false });
+    await setDoc(doc(adminFs, 'simulation_scenarios/scn_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false, scenarioType: 'SOS_REQUEST' });
+    await setDoc(doc(adminFs, 'simulation_schedules/sched_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false });
+    await setDoc(doc(adminFs, 'simulation_events/sev_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false });
+    await setDoc(doc(adminFs, 'simulation_audit_logs/sal_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false });
+    await setDoc(doc(adminFs, 'merchant_demo_orders/mdo_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false, demoLabel: 'DEMO' });
+    await setDoc(doc(adminFs, 'technician_demo_jobs/tdj_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false, demoLabel: 'DEMO' });
+    await setDoc(doc(adminFs, 'customer_demo_requests/cdr_1'), { isSimulation: true, environment: 'SANDBOX', realTransaction: false, demoLabel: 'DEMO' });
+  });
+
+  const custDb = testEnv.authenticatedContext('sim_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const techDb = testEnv.authenticatedContext('sim_tech', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
+  const merchDb = testEnv.authenticatedContext('sim_merch', { role: 'MERCHANT', verified: true }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('sim_ops', { role: 'OPERATIONS' }).firestore(DB_ID);
+  const audDb = testEnv.authenticatedContext('sim_aud', { role: 'AUDITOR' }).firestore(DB_ID);
+  const ownerDb = testEnv.authenticatedContext('sim_owner', { role: 'OWNER', admin: true }).firestore(DB_ID);
+
+  // Real users must NEVER see or mutate sandbox/demo collections
+  await assertFails(getDoc(doc(custDb, 'virtual_users/vu_1')));
+  await assertFails(getDoc(doc(techDb, 'technician_demo_jobs/tdj_1')));
+  await assertFails(getDoc(doc(merchDb, 'merchant_demo_orders/mdo_1')));
+  await assertFails(getDoc(doc(custDb, 'customer_demo_requests/cdr_1')));
+  await assertFails(getDoc(doc(custDb, 'simulation_scenarios/scn_1')));
+  await assertFails(getDoc(doc(custDb, 'simulation_events/sev_1')));
+
+  // Ops & Auditor can inspect simulation collections read-only
+  await assertSucceeds(getDoc(doc(opsDb, 'virtual_users/vu_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'simulation_scenarios/scn_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'merchant_demo_orders/mdo_1')));
+  await assertSucceeds(getDoc(doc(audDb, 'simulation_audit_logs/sal_1')));
+  await assertSucceeds(getDoc(doc(audDb, 'virtual_user_sessions/vs_1')));
+
+  // Even OWNER cannot bypass Cloud Functions with direct client writes
+  await assertFails(setDoc(doc(ownerDb, 'virtual_users/vu_hack'), { isSimulation: true }));
+  await assertFails(setDoc(doc(ownerDb, 'simulation_scenarios/scn_hack'), { isSimulation: true }));
+  await assertFails(setDoc(doc(ownerDb, 'merchant_demo_orders/mdo_hack'), { isSimulation: true }));
+  await assertFails(setDoc(doc(ownerDb, 'simulation_audit_logs/sal_hack'), { isSimulation: true }));
+});
+
+test('Operations escalations, contact logs, notes, and demand_gaps enforce RBAC reads and server-only writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'service_escalations/esc_1'), { escalationId: 'esc_1', escalationStatus: 'NEW' });
+    await setDoc(doc(adminFs, 'operations_assignments/asg_1'), { escalationId: 'esc_1', assignedAgentUid: 'ops_a' });
+    await setDoc(doc(adminFs, 'operations_contact_logs/cl_1'), { escalationId: 'esc_1', channel: 'PHONE_CALL' });
+    await setDoc(doc(adminFs, 'operations_notes/nt_1'), { escalationId: 'esc_1', noteText: 'Checking area' });
+    await setDoc(doc(adminFs, 'demand_gaps/dg_1'), { gapType: 'PRODUCT_OUT_OF_STOCK', itemOrService: 'Alternator' });
+  });
+
+  const custDb = testEnv.authenticatedContext('esc_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const supportDb = testEnv.authenticatedContext('esc_sup', { role: 'SUPPORT' }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('esc_ops', { role: 'OPERATIONS' }).firestore(DB_ID);
+  const finDb = testEnv.authenticatedContext('esc_fin', { role: 'FINANCE' }).firestore(DB_ID);
+
+  // Customers cannot read or write internal escalation records or demand gaps
+  await assertFails(getDoc(doc(custDb, 'service_escalations/esc_1')));
+  await assertFails(getDoc(doc(custDb, 'operations_contact_logs/cl_1')));
+  await assertFails(getDoc(doc(custDb, 'demand_gaps/dg_1')));
+  await assertFails(setDoc(doc(custDb, 'service_escalations/esc_spoof'), { escalationStatus: 'RESOLVED' }));
+  await assertFails(setDoc(doc(custDb, 'demand_gaps/dg_spoof'), { itemOrService: 'Fake' }));
+
+  // Support/Ops can read escalations & contact logs; Ops/Finance can read demand_gaps
+  await assertSucceeds(getDoc(doc(supportDb, 'service_escalations/esc_1')));
+  await assertSucceeds(getDoc(doc(supportDb, 'operations_contact_logs/cl_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'operations_assignments/asg_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'operations_notes/nt_1')));
+  await assertSucceeds(getDoc(doc(finDb, 'demand_gaps/dg_1')));
+
+  // Direct client writes blocked even for Ops
+  await assertFails(updateDoc(doc(opsDb, 'service_escalations/esc_1'), { escalationStatus: 'CLOSED' }));
+  await assertFails(setDoc(doc(opsDb, 'operations_contact_logs/cl_2'), { channel: 'PHONE_CALL' }));
+});

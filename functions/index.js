@@ -10,6 +10,7 @@ const { canAssignTechnicianToTicket } = require("./sosEngine");
 const { createSosWorkflowHandlers } = require("./sosWorkflow");
 const { isTerminalSosStatus, buildCorrelationId } = require("./platformEngine");
 const { createPlatformControlHandlers } = require("./platformControl");
+const { createSimulationCenterHandlers } = require("./simulationCenter");
 
 admin.initializeApp();
 
@@ -827,3 +828,19 @@ exports.updateBrandConfig = platformControlHandlers.updateBrandConfig;
 exports.manageVirtualAccount = platformControlHandlers.manageVirtualAccount;
 exports.runSimulationScenario = platformControlHandlers.runSimulationScenario;
 exports.getPlatformHealthSummary = platformControlHandlers.getPlatformHealthSummary;
+
+// 36–41. Central Virtual Users Control Center, Simulation Scenarios, Operations Escalations & Demand Gaps
+const simulationCenterHandlers = createSimulationCenterHandlers({
+  db,
+  getCallerRole,
+  isCallerAdmin,
+  isCallerOps,
+  writeAuditLog,
+});
+
+exports.manageVirtualUserLifecycle = simulationCenterHandlers.manageVirtualUserLifecycle;
+exports.upsertSimulationScenario = simulationCenterHandlers.upsertSimulationScenario;
+exports.executeSimulationScenario = simulationCenterHandlers.executeSimulationScenario;
+exports.manageServiceEscalation = simulationCenterHandlers.manageServiceEscalation;
+exports.recordDemandGap = simulationCenterHandlers.recordDemandGap;
+exports.getSimulationDashboardSummary = simulationCenterHandlers.getSimulationDashboardSummary;

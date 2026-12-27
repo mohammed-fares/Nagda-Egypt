@@ -7,20 +7,23 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.QrCodeUtils
 import com.example.data.AiDiagnosisResult
 import com.example.data.AiMarketingDraft
+import com.example.data.AppEdition
 import com.example.data.CampaignStatus
 import com.example.data.CampaignType
 import com.example.data.ChatMessage
+import com.example.data.InvoiceDoc
 import com.example.data.MarketingCampaign
 import com.example.data.MarketingOptimizationAdvice
+import com.example.data.MerchantCatalogItem
+import com.example.data.MerchantOrderDoc
+import com.example.data.MerchantProductDoc
 import com.example.data.NagdaAiService
 import com.example.data.NagdaDataSource
+import com.example.data.SharedTicketMessage
 import com.example.data.SosRequest
 import com.example.data.SosStatus
 import com.example.data.SubscriptionTier
 import com.example.data.TechCandidate
-import com.example.data.InvoiceDoc
-import com.example.data.NagdaRepository
-import com.example.data.SharedTicketMessage
 import com.example.data.UiState
 import com.example.data.UnifiedSosTicket
 import com.example.data.UserProfile
@@ -28,6 +31,7 @@ import com.example.data.Vehicle
 import com.example.data.WalletTransaction
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,17 +42,42 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 private const val TAG = "NagdaViewModel"
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NagdaViewModel(
     private val repository: NagdaDataSource,
     private val aiService: NagdaAiService,
-    private val currentDisplayName: String
+    private val currentDisplayName: String,
+    initialEdition: AppEdition = AppEdition.CUSTOMER,
+    initialVerifiedRole: String = "CUSTOMER"
 ) : ViewModel() {
+
+    private val _activeEdition = MutableStateFlow(initialEdition)
+    val activeEdition: StateFlow<AppEdition> = _activeEdition.asStateFlow()
+
+    private val _verifiedRole = MutableStateFlow(initialVerifiedRole)
+    val verifiedRole: StateFlow<String> = _verifiedRole.asStateFlow()
+
+    private val _syncTrigger = MutableStateFlow(0)
+    private val _selectedChatTicketId = MutableStateFlow<String?>(null)
+
+    private val _inFlightKeys = MutableStateFlow<Set<String>>(emptySet())
+    val inFlightKeys: StateFlow<Set<String>> = _inFlightKeys.asStateFlow()
+
+    private val _syncErrorMessage = MutableStateFlow<String?>(null)
+    val syncErrorMessage: StateFlow<String?> = _syncErrorMessage.asStateFlow()
+
+    private var pendingSosIdempotencyKey: String? = null
+    private val _ownerOtpCache = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private fun <T> Flow<T>.asUiStateFlow(): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -58,7 +87,9 @@ class NagdaViewModel(
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
-                emit(UiState.Error(rootError.localizedMessage ?: "تعذر مزامنة البيانات حالياً"))
+                val msg = rootError.localizedMessage ?: "تعذر مزامنة البيانات حالياً"
+                _syncErrorMessage.value = msg
+                emit(UiState.Error(msg))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -66,20 +97,163 @@ class NagdaViewModel(
                 initialValue = UiState.Loading
             )
 
-    val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile().asUiStateFlow()
-    val vehiclesState: StateFlow<UiState<List<Vehicle>>> = repository.observeVehicles().asUiStateFlow()
-    val sosRequestsState: StateFlow<UiState<List<SosRequest>>> = repository.observeSosRequests().asUiStateFlow()
-    val chatMessagesState: StateFlow<UiState<List<ChatMessage>>> = repository.observeChatMessages().asUiStateFlow()
-    val campaignsState: StateFlow<UiState<List<MarketingCampaign>>> = repository.observeCampaigns().asUiStateFlow()
-    val transactionsState: StateFlow<UiState<List<WalletTransaction>>> = repository.observeTransactions().asUiStateFlow()
+    val profileState: StateFlow<UiState<UserProfile?>> = _syncTrigger
+        .flatMapLatest { repository.observeProfile() }
+        .asUiStateFlow()
 
+    val vehiclesState: StateFlow<UiState<List<Vehicle>>> = _syncTrigger
+        .flatMapLatest { repository.observeVehicles() }
+        .asUiStateFlow()
+
+    // Legacy local/compat streams — retained until full migration confirmation on all environments.
+    val sosRequestsState: StateFlow<UiState<List<SosRequest>>> = _syncTrigger
+        .flatMapLatest { repository.observeSosRequests() }
+        .asUiStateFlow()
+
+    val chatMessagesState: StateFlow<UiState<List<ChatMessage>>> = _syncTrigger
+        .flatMapLatest { repository.observeChatMessages() }
+        .asUiStateFlow()
+
+    val campaignsState: StateFlow<UiState<List<MarketingCampaign>>> = _syncTrigger
+        .flatMapLatest { repository.observeCampaigns() }
+        .asUiStateFlow()
+
+    val transactionsState: StateFlow<UiState<List<WalletTransaction>>> = _syncTrigger
+        .flatMapLatest { repository.observeTransactions() }
+        .asUiStateFlow()
+
+    val invoicesState: StateFlow<UiState<List<InvoiceDoc>>> = _syncTrigger
+        .flatMapLatest { repository.observeMyInvoices() }
+        .asUiStateFlow()
+
+    val merchantProductsState: StateFlow<UiState<List<MerchantProductDoc>>> = _syncTrigger
+        .flatMapLatest {
+            if (repository.isCloudBacked && !repository.currentAuthUid.isNullOrBlank()) {
+                repository.observeMerchantProducts(repository.currentAuthUid.orEmpty())
+            } else {
+                flowOf(emptyList())
+            }
+        }
+        .asUiStateFlow()
+
+    val merchantOrdersState: StateFlow<UiState<List<MerchantOrderDoc>>> = _syncTrigger
+        .flatMapLatest {
+            if (repository.isCloudBacked && !repository.currentAuthUid.isNullOrBlank()) {
+                repository.observeMerchantOrders(repository.currentAuthUid.orEmpty())
+            } else {
+                flowOf(emptyList())
+            }
+        }
+        .asUiStateFlow()
+
+    /** Role-aware unified SOS stream reading exclusively from central sos_tickets. */
     val unifiedSosTicketsState: StateFlow<UiState<List<UnifiedSosTicket>>> =
-        (repository as? NagdaRepository)?.observeUnifiedSosTickets()?.asUiStateFlow()
-            ?: MutableStateFlow<UiState<List<UnifiedSosTicket>>>(UiState.Success(emptyList())).asStateFlow()
+        combine(_activeEdition, _verifiedRole, _syncTrigger) { edition, role, _ -> edition to role }
+            .flatMapLatest { (edition, role) ->
+                if (!repository.isCloudBacked) {
+                    flowOf(emptyList())
+                } else {
+                    when (edition) {
+                        AppEdition.TECHNICIAN -> {
+                            val assigned = repository.observeAssignedSosTicketsForTech()
+                                .catch { err ->
+                                    if (err is CancellationException) throw err
+                                    _syncErrorMessage.value = "تعذر تحميل المهام المسندة: ${err.localizedMessage}"
+                                    emit(emptyList())
+                                }
+                            val available = repository.observeAvailableSosTicketsForTech()
+                                .catch { err ->
+                                    if (err is CancellationException) throw err
+                                    _syncErrorMessage.value = "عرض البلاغات المتاحة يتطلب حساب فني موثّق (KYC)."
+                                    emit(emptyList())
+                                }
+                            combine(assigned, available) { a, b ->
+                                (a + b)
+                                    .distinctBy { it.ticketId.ifBlank { it.id } }
+                                    .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                            }
+                        }
+                        AppEdition.ADMIN -> {
+                            val isOpsRole = role in setOf(
+                                "ADMIN", "SUPER_ADMIN", "OWNER", "OPERATIONS",
+                                "EXECUTIVE_MANAGER", "DEPARTMENT_MANAGER", "SUPPORT"
+                            )
+                            if (isOpsRole) {
+                                repository.observeAllSosTicketsForOps()
+                            } else {
+                                repository.observeUnifiedSosTickets()
+                            }
+                        }
+                        AppEdition.CUSTOMER, AppEdition.MERCHANT -> repository.observeUnifiedSosTickets()
+                    }
+                }
+            }
+            .asUiStateFlow()
 
-    val invoicesState: StateFlow<UiState<List<InvoiceDoc>>> =
-        (repository as? NagdaRepository)?.observeMyInvoices()?.asUiStateFlow()
-            ?: MutableStateFlow<UiState<List<InvoiceDoc>>>(UiState.Success(emptyList())).asStateFlow()
+    private val unifiedMessagesMap = MutableStateFlow<Map<String, List<SharedTicketMessage>>>(emptyMap())
+
+    /**
+     * Primary SOS stream used by ALL Compose screens.
+     * - Cloud signed-in sessions: ALWAYS uses central sos_tickets (unifiedSosTicketsState).
+     * - Guest local preview sessions: uses SharedPreferences-backed LocalGuestRepository.
+     */
+    val displaySosRequestsState: StateFlow<UiState<List<SosRequest>>> =
+        if (repository.isCloudBacked) {
+            combine(unifiedSosTicketsState, _ownerOtpCache) { state, otpCache ->
+                val myUid = repository.currentAuthUid
+                when (state) {
+                    is UiState.Success -> {
+                        val mapped = state.data.map { doc ->
+                            val id = doc.ticketId.ifBlank { doc.id }
+                            val ownerOtp = if (!myUid.isNullOrBlank() && doc.ownerUid == myUid) otpCache[id] else null
+                            doc.toDisplaySosRequest(ownerArrivalOtp = ownerOtp)
+                        }
+                        UiState.Success(mapped)
+                    }
+                    is UiState.Error -> state
+                    UiState.Loading -> UiState.Loading
+                    UiState.Idle -> UiState.Idle
+                }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+        } else {
+            sosRequestsState
+        }
+
+    /**
+     * Primary shared chat stream used by ALL Compose screens.
+     * - Cloud signed-in sessions: merges sos_tickets/{id}/messages threads.
+     * - Guest local preview sessions: uses LocalGuestRepository local chat.
+     */
+    val displayChatMessagesState: StateFlow<UiState<List<ChatMessage>>> =
+        if (repository.isCloudBacked) {
+            unifiedMessagesMap
+                .map<Map<String, List<SharedTicketMessage>>, UiState<List<ChatMessage>>> { byTicket ->
+                    val merged = byTicket.values.flatten()
+                        .sortedBy { it.createdAt?.seconds ?: 0L }
+                        .map { m ->
+                            ChatMessage(
+                                id = m.messageId.ifBlank { m.id },
+                                requestId = m.ticketId,
+                                senderRole = m.senderRole,
+                                text = m.text,
+                                flaggedFraud = m.flaggedFraud,
+                                createdAt = m.createdAt
+                            )
+                        }
+                    UiState.Success(merged)
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = UiState.Success(emptyList())
+                )
+        } else {
+            chatMessagesState
+        }
 
     private val _selectedDistrict = MutableStateFlow("مدينة نصر")
     val selectedDistrict: StateFlow<String> = _selectedDistrict.asStateFlow()
@@ -93,7 +267,7 @@ class NagdaViewModel(
     private val _optimizationState = MutableStateFlow<UiState<MarketingOptimizationAdvice>>(UiState.Idle)
     val optimizationState: StateFlow<UiState<MarketingOptimizationAdvice>> = _optimizationState.asStateFlow()
 
-    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
     init {
@@ -101,6 +275,95 @@ class NagdaViewModel(
             repository.ensureUserProfile(currentDisplayName)
                 .onFailure { _snackbarEvents.tryEmit("تعذر تهيئة الملف الشخصي: ${it.localizedMessage}") }
         }
+        if (repository.isCloudBacked) {
+            startOwnerOtpWatcher()
+            startUnifiedChatWatcher()
+        }
+    }
+
+    private fun startOwnerOtpWatcher() {
+        viewModelScope.launch {
+            unifiedSosTicketsState
+                .map { state ->
+                    val myUid = repository.currentAuthUid
+                    if (state is UiState.Success && !myUid.isNullOrBlank()) {
+                        state.data.firstOrNull { it.ownerUid == myUid && !it.statusEnum.isTerminal }
+                            ?.let { it.ticketId.ifBlank { it.id } }
+                    } else null
+                }
+                .flatMapLatest { activeOwnedTicketId ->
+                    if (activeOwnedTicketId.isNullOrBlank()) {
+                        flowOf(null to null)
+                    } else {
+                        repository.observeArrivalSecretOtp(activeOwnedTicketId)
+                            .map { otp -> activeOwnedTicketId to otp }
+                            .catch { err ->
+                                if (err is CancellationException) throw err
+                                emit(activeOwnedTicketId to null)
+                            }
+                    }
+                }
+                .collect { (ticketId, otp) ->
+                    if (!ticketId.isNullOrBlank() && !otp.isNullOrBlank()) {
+                        _ownerOtpCache.value = _ownerOtpCache.value + (ticketId to otp)
+                    }
+                }
+        }
+    }
+
+    private fun startUnifiedChatWatcher() {
+        viewModelScope.launch {
+            combine(_selectedChatTicketId, unifiedSosTicketsState, _syncTrigger) { selected, state, _ ->
+                val list = (state as? UiState.Success)?.data.orEmpty()
+                selected ?: list.firstOrNull { !it.statusEnum.isTerminal }?.let { it.ticketId.ifBlank { it.id } }
+                    ?: list.firstOrNull()?.let { it.ticketId.ifBlank { it.id } }
+            }.flatMapLatest { ticketId ->
+                if (ticketId.isNullOrBlank()) {
+                    flowOf(null to emptyList())
+                } else {
+                    repository.observeTicketMessages(ticketId)
+                        .map { msgs -> ticketId to msgs }
+                        .catch { err ->
+                            if (err is CancellationException) throw err
+                            _syncErrorMessage.value = "تعذر مزامنة المحادثة المشتركة: ${err.localizedMessage}"
+                            emit(ticketId to emptyList())
+                        }
+                }
+            }.collect { (ticketId, msgs) ->
+                if (!ticketId.isNullOrBlank()) {
+                    unifiedMessagesMap.value = unifiedMessagesMap.value + (ticketId to msgs)
+                }
+            }
+        }
+    }
+
+    fun setActiveSessionContext(edition: AppEdition, verifiedRole: String) {
+        _activeEdition.value = edition
+        _verifiedRole.value = verifiedRole
+    }
+
+    fun selectActiveChatTicket(ticketId: String?) {
+        _selectedChatTicketId.value = ticketId
+    }
+
+    fun retrySync() {
+        _syncErrorMessage.value = null
+        _syncTrigger.value = _syncTrigger.value + 1
+        _snackbarEvents.tryEmit("جاري إعادة الاتصال ومزامنة البيانات من الخادم...")
+    }
+
+    fun dismissSyncError() {
+        _syncErrorMessage.value = null
+    }
+
+    private fun tryAcquireActionLock(key: String): Boolean {
+        if (key in _inFlightKeys.value) return false
+        _inFlightKeys.value = _inFlightKeys.value + key
+        return true
+    }
+
+    private fun releaseActionLock(key: String) {
+        _inFlightKeys.value = _inFlightKeys.value - key
     }
 
     fun selectDistrict(district: String) {
@@ -281,7 +544,7 @@ class NagdaViewModel(
         }
     }
 
-    // --- SOS Requests ---
+    // --- Unified SOS Requests (Idempotent & Server-Verified in Cloud Mode) ---
     fun createSosTicket(
         vehicleLabel: String,
         landmark: String,
@@ -293,98 +556,147 @@ class NagdaViewModel(
         mediaSummary: String? = null,
         obdCodes: String? = null
     ) {
+        val lockKey = "create_sos"
+        if (!tryAcquireActionLock(lockKey)) {
+            _snackbarEvents.tryEmit("جاري إرسال بلاغ الاستغاثة بالفعل، يرجى الانتظار.")
+            return
+        }
         val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         val diagnosis = (_diagnosisState.value as? UiState.Success)?.data
         val profile = (profileState.value as? UiState.Success)?.data
-        val nagdaRepo = repository as? NagdaRepository
+        val vehicles = (vehiclesState.value as? UiState.Success)?.data.orEmpty()
+        val plate = vehicles.firstOrNull()?.plateNumber?.ifBlank { "غير محدد" } ?: "غير محدد"
+
         viewModelScope.launch {
-            // Primary path: unified central sos_tickets via Cloud Function (with isolated OTP secret)
-            if (nagdaRepo != null) {
-                nagdaRepo.callCreateUnifiedSosTicket(
-                    customerName = profile?.displayName ?: currentDisplayName,
-                    customerPhone = profile?.phone.orEmpty(),
-                    brandModel = vehicleLabel,
-                    plateNumber = "غير محدد",
-                    lat = latitude ?: 30.05,
-                    lng = longitude ?: 31.34,
-                    address = landmark.ifBlank { _selectedDistrict.value },
-                    category = faultCategory,
-                    aiSummary = diagnosis?.diagnosisSummary ?: descriptionText
-                ).onSuccess { ticketId ->
-                    _snackbarEvents.tryEmit("تم إنشاء البلاغ الموحد #$ticketId في الخادم المركزي ✅")
-                    _diagnosisState.value = UiState.Idle
-                }.onFailure { err ->
-                    _snackbarEvents.tryEmit("تعذر إنشاء البلاغ عبر الخادم: ${err.localizedMessage}")
+            try {
+                if (repository.isCloudBacked) {
+                    val idemKey = pendingSosIdempotencyKey
+                        ?: "t_${UUID.randomUUID().toString().replace("-", "").take(20)}".also {
+                            pendingSosIdempotencyKey = it
+                        }
+                    repository.callCreateUnifiedSosTicket(
+                        customerName = profile?.displayName ?: currentDisplayName,
+                        customerPhone = profile?.phone.orEmpty(),
+                        brandModel = vehicleLabel,
+                        plateNumber = plate,
+                        lat = latitude ?: 30.05,
+                        lng = longitude ?: 31.34,
+                        address = landmark.ifBlank { _selectedDistrict.value },
+                        category = faultCategory,
+                        aiSummary = diagnosis?.diagnosisSummary ?: descriptionText,
+                        idempotencyKey = idemKey
+                    ).onSuccess { ticketId ->
+                        pendingSosIdempotencyKey = null
+                        _selectedChatTicketId.value = ticketId
+                        _syncErrorMessage.value = null
+                        _snackbarEvents.tryEmit("تم إنشاء البلاغ الموحد #$ticketId في الخادم المركزي ✅")
+                        _diagnosisState.value = UiState.Idle
+                    }.onFailure { err ->
+                        _syncErrorMessage.value = err.localizedMessage ?: "تعذر الاتصال بالخادم عند إنشاء البلاغ."
+                        _snackbarEvents.tryEmit("تعذر إنشاء البلاغ عبر الخادم (يمكنك إعادة المحاولة دون تكرار): ${err.localizedMessage}")
+                    }
+                } else {
+                    repository.createSosRequest(
+                        vehicleLabel = vehicleLabel,
+                        districtName = _selectedDistrict.value,
+                        landmark = landmark,
+                        faultCategory = faultCategory,
+                        descriptionText = descriptionText,
+                        diagnosis = diagnosis,
+                        currentWalletBalance = currentBalance,
+                        latitude = latitude,
+                        longitude = longitude,
+                        locationLink = locationLink,
+                        mediaSummary = mediaSummary,
+                        obdCodes = obdCodes
+                    ).onSuccess {
+                        _snackbarEvents.tryEmit("بدأ البحث عن أقرب فني متخصص في ${_selectedDistrict.value}…")
+                        _diagnosisState.value = UiState.Idle
+                    }.onFailure {
+                        _snackbarEvents.tryEmit("تعذر إرسال نداء الاستغاثة: ${it.localizedMessage}")
+                    }
                 }
-            } else {
-                repository.createSosRequest(
-                    vehicleLabel = vehicleLabel,
-                    districtName = _selectedDistrict.value,
-                    landmark = landmark,
-                    faultCategory = faultCategory,
-                    descriptionText = descriptionText,
-                    diagnosis = diagnosis,
-                    currentWalletBalance = currentBalance,
-                    latitude = latitude,
-                    longitude = longitude,
-                    locationLink = locationLink,
-                    mediaSummary = mediaSummary,
-                    obdCodes = obdCodes
-                ).onSuccess {
-                    _snackbarEvents.tryEmit("بدأ البحث عن أقرب فني متخصص في ${_selectedDistrict.value}…")
-                    _diagnosisState.value = UiState.Idle
-                }.onFailure {
-                    _snackbarEvents.tryEmit("تعذر إرسال نداء الاستغاثة: ${it.localizedMessage}")
-                }
+            } finally {
+                releaseActionLock(lockKey)
             }
         }
     }
 
     /** Server-verified technician claim/transition on central sos_tickets (prevents double assignment). */
     fun transitionUnifiedTicketAsServer(ticketId: String, nextStatus: SosStatus, note: String = "") {
-        val nagdaRepo = repository as? NagdaRepository ?: return
+        if (!repository.isCloudBacked) return
+        val lockKey = "tr_${ticketId}_${nextStatus.name}"
+        if (!tryAcquireActionLock(lockKey)) return
         viewModelScope.launch {
-            nagdaRepo.callTransitionUnifiedTicket(ticketId, nextStatus, note)
-                .onSuccess { _snackbarEvents.tryEmit("تم تحديث حالة البلاغ إلى ${nextStatus.labelAr} ✅") }
-                .onFailure { _snackbarEvents.tryEmit("تعذر تحديث البلاغ: ${it.localizedMessage}") }
+            try {
+                repository.callTransitionUnifiedTicket(ticketId, nextStatus, note)
+                    .onSuccess { _snackbarEvents.tryEmit("تم تحديث حالة البلاغ إلى ${nextStatus.labelAr} ✅") }
+                    .onFailure {
+                        _syncErrorMessage.value = it.localizedMessage
+                        _snackbarEvents.tryEmit("تعذر تحديث البلاغ: ${it.localizedMessage}")
+                    }
+            } finally {
+                releaseActionLock(lockKey)
+            }
         }
     }
 
     /** Send message to shared sos_tickets/{ticketId}/messages via server anti-fraud endpoint. */
     fun sendUnifiedTicketMessage(ticketId: String, text: String) {
-        val nagdaRepo = repository as? NagdaRepository ?: return
-        if (text.isBlank()) return
+        if (!repository.isCloudBacked || text.isBlank()) return
+        val lockKey = "chat_${ticketId}"
+        if (!tryAcquireActionLock(lockKey)) return
         viewModelScope.launch {
-            nagdaRepo.callSendUnifiedTicketMessage(ticketId, text)
-                .onSuccess { flagged ->
-                    if (flagged) {
-                        _snackbarEvents.tryEmit("🛡️ تم حجب رقم هاتف أو رابط لحمايتك.")
+            try {
+                repository.callSendUnifiedTicketMessage(ticketId, text)
+                    .onSuccess { flagged ->
+                        _selectedChatTicketId.value = ticketId
+                        if (flagged) {
+                            _snackbarEvents.tryEmit("🛡️ تم حجب رقم هاتف أو رابط لحمايتك.")
+                        }
                     }
-                }
-                .onFailure { _snackbarEvents.tryEmit("تعذر إرسال الرسالة: ${it.localizedMessage}") }
+                    .onFailure { _snackbarEvents.tryEmit("تعذر إرسال الرسالة: ${it.localizedMessage}") }
+            } finally {
+                releaseActionLock(lockKey)
+            }
         }
     }
 
     fun observeUnifiedMessages(ticketId: String): Flow<List<SharedTicketMessage>>? =
-        (repository as? NagdaRepository)?.observeTicketMessages(ticketId)
+        if (repository.isCloudBacked) repository.observeTicketMessages(ticketId) else null
 
     /** Server-verified arrival OTP check & idempotent escrow release. */
     fun verifyUnifiedArrivalOtp(ticketId: String, enteredOtp: String) {
-        val nagdaRepo = repository as? NagdaRepository ?: return
+        if (!repository.isCloudBacked) return
+        val lockKey = "otp_${ticketId}"
+        if (!tryAcquireActionLock(lockKey)) return
         viewModelScope.launch {
-            nagdaRepo.verifyArrivalAndReleaseDeposit(ticketId, enteredOtp)
-                .onSuccess { verified ->
-                    if (verified) {
-                        _snackbarEvents.tryEmit("تم التحقق من رمز الوصول وصرف العربون عبر الخادم ✅")
-                    } else {
-                        _snackbarEvents.tryEmit("رمز الوصول غير صحيح.")
+            try {
+                repository.verifyArrivalAndReleaseDeposit(ticketId, enteredOtp)
+                    .onSuccess { verified ->
+                        if (verified) {
+                            _snackbarEvents.tryEmit("تم التحقق من رمز الوصول وصرف العربون عبر الخادم ✅")
+                        } else {
+                            _snackbarEvents.tryEmit("رمز الوصول غير صحيح.")
+                        }
                     }
-                }
-                .onFailure { _snackbarEvents.tryEmit("تعذر التحقق: ${it.localizedMessage}") }
+                    .onFailure { _snackbarEvents.tryEmit("تعذر التحقق: ${it.localizedMessage}") }
+            } finally {
+                releaseActionLock(lockKey)
+            }
         }
     }
 
     fun assignMatchedTechnician(request: SosRequest, candidate: TechCandidate) {
+        if (repository.isCloudBacked) {
+            // In production cloud mode, assignment is server-enforced via transitionSosTicket.
+            transitionUnifiedTicketAsServer(
+                ticketId = request.id,
+                nextStatus = SosStatus.ASSIGNED,
+                note = "Requested match: ${candidate.name}"
+            )
+            return
+        }
         viewModelScope.launch {
             repository.updateSosStatus(
                 requestId = request.id,
@@ -405,6 +717,29 @@ class NagdaViewModel(
 
     fun acceptSosRequestAsTechnician(request: SosRequest, techDisplayName: String) {
         val cleanName = techDisplayName.ifBlank { "فني نجدة مصر المعتمد" }
+        if (repository.isCloudBacked) {
+            val lockKey = "accept_${request.id}"
+            if (!tryAcquireActionLock(lockKey)) return
+            viewModelScope.launch {
+                try {
+                    repository.callTransitionUnifiedTicket(
+                        ticketId = request.id,
+                        nextStatus = SosStatus.ASSIGNED,
+                        note = "Accepted by technician $cleanName"
+                    ).onSuccess {
+                        _selectedChatTicketId.value = request.id
+                        _snackbarEvents.tryEmit("تم قبول وإسناد البلاغ لك عبر الخادم المركزي ✅")
+                    }.onFailure {
+                        _syncErrorMessage.value = it.localizedMessage
+                        _snackbarEvents.tryEmit("تعذر قبول البلاغ: ${it.localizedMessage}")
+                    }
+                } finally {
+                    releaseActionLock(lockKey)
+                }
+            }
+            return
+        }
+
         val eta = request.slaDeadlineMinutes.coerceIn(8L, 25L)
         viewModelScope.launch {
             repository.updateSosStatus(
@@ -427,6 +762,14 @@ class NagdaViewModel(
     }
 
     fun cancelSearchingRequest(request: SosRequest) {
+        if (repository.isCloudBacked) {
+            transitionUnifiedTicketAsServer(
+                ticketId = request.id,
+                nextStatus = SosStatus.CANCELLED,
+                note = "Cancelled by customer"
+            )
+            return
+        }
         val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
         val refund = request.dispatchFeeEgp + request.scooterFeeEgp
         viewModelScope.launch {
@@ -462,16 +805,24 @@ class NagdaViewModel(
             return false
         }
         val ticketMatches = parsed.ticketId == null || parsed.ticketId == request.id
-        return if (ticketMatches && parsed.otp == request.arrivalOtp) {
-            verifyArrivalOtp(request, parsed.otp, viaQr = true)
-        } else {
-            _snackbarEvents.tryEmit("رمز QR لا يطابق طلب الاستغاثة الحالي! تأكد من مسح الرمز الظاهر على شاشة العميل.")
-            false
+        if (!ticketMatches) {
+            _snackbarEvents.tryEmit("رمز QR لا يطابق طلب الاستغاثة الحالي!")
+            return false
         }
+        return verifyArrivalOtp(request, parsed.otp, viaQr = true)
     }
 
     fun verifyArrivalOtp(request: SosRequest, enteredOtp: String, viaQr: Boolean = false): Boolean {
-        return if (enteredOtp.trim() == request.arrivalOtp) {
+        val cleanOtp = enteredOtp.trim()
+        if (repository.isCloudBacked) {
+            if (cleanOtp.length != 4 || !cleanOtp.all(Char::isDigit)) {
+                _snackbarEvents.tryEmit("أدخل كود وصول صحيح مكون من 4 أرقام.")
+                return false
+            }
+            verifyUnifiedArrivalOtp(request.id, cleanOtp)
+            return true
+        }
+        return if (cleanOtp == request.arrivalOtp) {
             viewModelScope.launch {
                 repository.updateSosStatus(
                     requestId = request.id,
@@ -509,6 +860,36 @@ class NagdaViewModel(
 
     fun completeSosJob(request: SosRequest, repairAmountEgp: Long) {
         val safeAmount = repairAmountEgp.coerceAtLeast(100L)
+        if (repository.isCloudBacked) {
+            val lockKey = "complete_${request.id}"
+            if (!tryAcquireActionLock(lockKey)) return
+            viewModelScope.launch {
+                try {
+                    repository.callTransitionUnifiedTicket(
+                        ticketId = request.id,
+                        nextStatus = SosStatus.COMPLETED,
+                        note = "Completed with repair amount $safeAmount EGP"
+                    ).onSuccess {
+                        repository.callIssueInvoice(
+                            ticketId = request.id,
+                            repairAmountEgp = safeAmount.toInt(),
+                            partsAmountEgp = 0,
+                            note = "إغلاق بلاغ ${request.faultCategory}"
+                        ).onSuccess { invId ->
+                            _snackbarEvents.tryEmit("تم إنهاء البلاغ وإصدار الفاتورة #$invId وتفعيل ضمان 7 أيام ✅")
+                        }.onFailure { invErr ->
+                            _snackbarEvents.tryEmit("تم إنهاء البلاغ ولكن تعذر إصدار الفاتورة: ${invErr.localizedMessage}")
+                        }
+                    }.onFailure {
+                        _snackbarEvents.tryEmit("تعذر إنهاء البلاغ: ${it.localizedMessage}")
+                    }
+                } finally {
+                    releaseActionLock(lockKey)
+                }
+            }
+            return
+        }
+
         val commission = (safeAmount * 15) / 100
         val netTechPayout = (safeAmount + request.dispatchFeeEgp) - commission
         val currentBalance = (profileState.value as? UiState.Success)?.data?.walletBalanceEgp ?: 0L
@@ -545,6 +926,10 @@ class NagdaViewModel(
     }
 
     fun flagDelayedIncident(request: SosRequest) {
+        if (repository.isCloudBacked) {
+            sendUnifiedTicketMessage(request.id, "⚠️ تنبيه تأخير: تم تصعيد البلاغ لغرفة عمليات نجدة مصر للمتابعة الفورية.")
+            return
+        }
         viewModelScope.launch {
             repository.updateSosStatus(
                 requestId = request.id,
@@ -557,6 +942,14 @@ class NagdaViewModel(
     }
 
     fun reassignTicket(request: SosRequest, newTechName: String) {
+        if (repository.isCloudBacked) {
+            transitionUnifiedTicketAsServer(
+                ticketId = request.id,
+                nextStatus = SosStatus.ASSIGNED,
+                note = "Ops reassignment to $newTechName"
+            )
+            return
+        }
         viewModelScope.launch {
             repository.updateSosStatus(
                 requestId = request.id,
@@ -576,6 +969,10 @@ class NagdaViewModel(
     }
 
     fun rateTicket(requestId: String, rating: Int, comment: String) {
+        if (repository.isCloudBacked) {
+            sendUnifiedTicketMessage(requestId, "تقييم العميل: ${rating.coerceIn(1, 5)}/5 ${comment.trim().take(200)}")
+            return
+        }
         viewModelScope.launch {
             repository.rateSosRequest(requestId, rating, comment)
                 .onSuccess { _snackbarEvents.tryEmit("شكراً لتقييمك! تم حفظ التقييم بنجاح.") }
@@ -585,6 +982,10 @@ class NagdaViewModel(
 
     fun sendProtectedChat(requestId: String, senderRole: String, text: String) {
         if (text.isBlank()) return
+        if (repository.isCloudBacked) {
+            sendUnifiedTicketMessage(requestId, text)
+            return
+        }
         viewModelScope.launch {
             repository.sendChatMessage(requestId, senderRole, text)
                 .onSuccess { flagged ->
@@ -597,10 +998,110 @@ class NagdaViewModel(
     }
 
     fun updateKycSubmitted() {
+        val profile = (profileState.value as? UiState.Success)?.data
+        if (repository.isCloudBacked) {
+            val lockKey = "kyc_submit"
+            if (!tryAcquireActionLock(lockKey)) return
+            viewModelScope.launch {
+                try {
+                    repository.callSubmitKycSubmission(
+                        displayName = profile?.displayName ?: currentDisplayName,
+                        professionalId = "ID-${repository.currentAuthUid?.takeLast(6) ?: "PENDING"}",
+                        specialties = listOf("ميكانيكا", "بطارية"),
+                        districts = listOf(profile?.district ?: _selectedDistrict.value)
+                    ).onSuccess {
+                        _snackbarEvents.tryEmit("تم رفع طلب التوثيق (KYC) للمراجعة الأمنية على الخادم ✅")
+                    }.onFailure {
+                        _snackbarEvents.tryEmit("تعذر إرسال طلب التوثيق: ${it.localizedMessage}")
+                    }
+                } finally {
+                    releaseActionLock(lockKey)
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             repository.updateProfileFields(kycStatus = "UNDER_REVIEW")
                 .onSuccess { _snackbarEvents.tryEmit("تم تسجيل طلب مراجعة المستندات.") }
                 .onFailure { _snackbarEvents.tryEmit("يتم تحديث حالة التوثيق (KYC) عبر مراجعة الإدارة على الخادم.") }
+        }
+    }
+
+    fun updateTechnicianAvailability(availabilityState: String) {
+        if (!repository.isCloudBacked) return
+        val lockKey = "tech_avail"
+        if (!tryAcquireActionLock(lockKey)) return
+        viewModelScope.launch {
+            try {
+                repository.callUpdateTechnicianAvailability(
+                    availabilityState = availabilityState,
+                    districts = listOf(_selectedDistrict.value)
+                ).onSuccess { state ->
+                    _snackbarEvents.tryEmit("تم تحديث حالة التوافر على الخادم: $state ✅")
+                }.onFailure {
+                    _snackbarEvents.tryEmit("تعذر تحديث التوافر (يتطلب حساب فني موثّق): ${it.localizedMessage}")
+                }
+            } finally {
+                releaseActionLock(lockKey)
+            }
+        }
+    }
+
+    // --- Merchant Unified Cloud Sync & Atomic Orders ---
+    fun syncMerchantProduct(item: MerchantCatalogItem) {
+        if (!repository.isCloudBacked) return
+        viewModelScope.launch {
+            repository.syncMerchantProduct(item)
+                .onFailure { _snackbarEvents.tryEmit("تعذر مزامنة الصنف سحابياً: ${it.localizedMessage}") }
+        }
+    }
+
+    fun updateMerchantOrderStatus(merchantId: String, orderId: String, nextStatus: String) {
+        if (!repository.isCloudBacked) return
+        val lockKey = "m_ord_${orderId}_$nextStatus"
+        if (!tryAcquireActionLock(lockKey)) return
+        viewModelScope.launch {
+            try {
+                repository.updateMerchantOrderStatus(merchantId, orderId, nextStatus)
+                    .onSuccess { _snackbarEvents.tryEmit("تم تحديث حالة طلب التاجر إلى $nextStatus ✅") }
+                    .onFailure { _snackbarEvents.tryEmit("تعذر تحديث الطلب: ${it.localizedMessage}") }
+            } finally {
+                releaseActionLock(lockKey)
+            }
+        }
+    }
+
+    fun createMerchantOrderAtomic(
+        merchantId: String,
+        productId: String,
+        qty: Int,
+        relatedTicketId: String? = null,
+        onResult: (Result<String>) -> Unit = {}
+    ) {
+        val lockKey = "m_buy_${merchantId}_${productId}_${relatedTicketId.orEmpty()}"
+        if (!tryAcquireActionLock(lockKey)) {
+            onResult(Result.failure(IllegalStateException("الطلب قيد الإرسال بالفعل.")))
+            return
+        }
+        val idemKey = "ord_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        viewModelScope.launch {
+            try {
+                val res = repository.callCreateMerchantOrderAtomic(
+                    merchantId = merchantId,
+                    productId = productId,
+                    qty = qty,
+                    relatedTicketId = relatedTicketId,
+                    idempotencyKey = idemKey
+                )
+                res.onSuccess { orderId ->
+                    _snackbarEvents.tryEmit("تم إنشاء طلب الشراء #$orderId وربطه بالبلاغ وخصم المخزون ذرياً ✅")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit("تعذر إتمام طلب القطعة: ${err.localizedMessage}")
+                }
+                onResult(res)
+            } finally {
+                releaseActionLock(lockKey)
+            }
         }
     }
 

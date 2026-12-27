@@ -1,0 +1,33 @@
+# مخطط علاقات البيانات (Firestore ERD) — نجدة مصر
+
+```mermaid
+erDiagram
+    USERS ||--o{ VEHICLES : owns
+    USERS ||--o{ DEVICES : registers
+    USERS ||--o{ NOTIFICATIONS : receives
+    USERS ||--o{ LEGACY_SOS_REQUESTS : "users/{uid}/sosRequests"
+    USERS ||--o{ LEGACY_CHAT_MESSAGES : "users/{uid}/chatMessages"
+    USERS ||--o{ WALLET_TRANSACTIONS : "server-only writes"
+    USERS ||--o| PHONE_IDENTITIES : "phone_identities/{e164}"
+    USERS ||--o| ACTIVE_SOS_LOCKS : "active_sos_locks/{uid}"
+    USERS ||--o| TECHNICIAN_PROFILES : "technician_profiles/{techUid}"
+    USERS ||--o| KYC_SUBMISSIONS : "kyc_submissions/{uid}"
+
+    SOS_TICKETS ||--|| ARRIVAL_SECRETS : "secrets/arrival (isolated OTP)"
+    SOS_TICKETS ||--o{ TICKET_EVENTS : "events/{eventId}"
+    SOS_TICKETS ||--o{ TICKET_MESSAGES : "messages/{messageId}"
+    SOS_TICKETS ||--o{ PAYMENTS : "ticketId"
+    SOS_TICKETS ||--o{ INVOICES : "ticketId"
+    SOS_TICKETS ||--o| SOS_WAITLIST : "WAITING queue"
+
+    MERCHANTS ||--o{ MERCHANT_PRODUCTS : "products/{productId}"
+    MERCHANTS ||--o{ MERCHANT_ORDERS : "orders/{orderId}"
+    MERCHANTS ||--o{ MERCHANT_INVOICES : "invoices/{invoiceId}"
+    MERCHANTS ||--o{ INVENTORY_LEDGER : "merchantId (immutable)"
+
+    ORG_DEPARTMENTS ||--o{ ORG_STAFF : assigns
+    ORG_DEPARTMENTS ||--o{ AI_AGENTS : links
+    COMMAND_ORDERS ||--o{ WORKFLOW_TASKS : creates
+    WORKFLOW_TASKS ||--o{ APPROVAL_REQUESTS : triggers
+    SYSTEM_SETTINGS ||--o{ CONFIG_VERSIONS : versions
+```

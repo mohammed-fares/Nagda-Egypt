@@ -82,4 +82,85 @@ interface NagdaDataSource {
         txType: String,
         referenceId: String
     ): Result<Unit>
+
+    // --- Unified Cloud SOS, Shared Chat, Invoices & Merchant Contracts ---
+    val isCloudBacked: Boolean get() = false
+    val currentAuthUid: String? get() = null
+
+    fun observeUnifiedSosTickets(): Flow<List<UnifiedSosTicket>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeAvailableSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeAssignedSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeAllSosTicketsForOps(): Flow<List<UnifiedSosTicket>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeTicketMessages(ticketId: String): Flow<List<SharedTicketMessage>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeArrivalSecretOtp(ticketId: String): Flow<String?> = kotlinx.coroutines.flow.flowOf(null)
+    fun observeMyInvoices(): Flow<List<InvoiceDoc>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeMerchantProducts(merchantId: String): Flow<List<MerchantProductDoc>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeMerchantOrders(merchantId: String): Flow<List<MerchantOrderDoc>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
+    suspend fun callCreateUnifiedSosTicket(
+        customerName: String,
+        customerPhone: String,
+        brandModel: String,
+        plateNumber: String,
+        lat: Double,
+        lng: Double,
+        address: String,
+        category: String,
+        aiSummary: String,
+        idempotencyKey: String? = null
+    ): Result<String> = Result.failure(UnsupportedOperationException("Unified SOS requires signed-in cloud mode."))
+
+    suspend fun callTransitionUnifiedTicket(
+        ticketId: String,
+        nextStatus: SosStatus,
+        note: String = ""
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Unified SOS requires signed-in cloud mode."))
+
+    suspend fun callSendUnifiedTicketMessage(
+        ticketId: String,
+        rawText: String
+    ): Result<Boolean> = Result.failure(UnsupportedOperationException("Unified chat requires signed-in cloud mode."))
+
+    suspend fun verifyArrivalAndReleaseDeposit(
+        ticketId: String,
+        enteredOtp: String
+    ): Result<Boolean> = Result.failure(UnsupportedOperationException("Server OTP check requires signed-in cloud mode."))
+
+    suspend fun callIssueInvoice(
+        ticketId: String,
+        repairAmountEgp: Int,
+        partsAmountEgp: Int = 0,
+        note: String = ""
+    ): Result<String> = Result.failure(UnsupportedOperationException("Invoicing requires signed-in cloud mode."))
+
+    suspend fun callSubmitKycSubmission(
+        displayName: String,
+        professionalId: String,
+        specialties: List<String> = emptyList(),
+        districts: List<String> = emptyList()
+    ): Result<String> = Result.failure(UnsupportedOperationException("KYC submission requires signed-in cloud mode."))
+
+    suspend fun callUpdateTechnicianAvailability(
+        availabilityState: String,
+        districts: List<String> = emptyList(),
+        specialties: List<String> = emptyList(),
+        vehicleMode: String = ""
+    ): Result<String> = Result.failure(UnsupportedOperationException("Availability sync requires signed-in cloud mode."))
+
+    suspend fun callCreateMerchantOrderAtomic(
+        merchantId: String,
+        productId: String,
+        qty: Int,
+        relatedTicketId: String? = null,
+        idempotencyKey: String? = null
+    ): Result<String> = Result.failure(UnsupportedOperationException("Merchant orders require signed-in cloud mode."))
+
+    suspend fun syncMerchantProduct(item: MerchantCatalogItem): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Merchant sync requires signed-in cloud mode."))
+
+    suspend fun updateMerchantOrderStatus(
+        merchantId: String,
+        orderId: String,
+        nextStatus: String
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Merchant orders require signed-in cloud mode."))
 }

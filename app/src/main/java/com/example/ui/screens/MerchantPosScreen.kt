@@ -66,6 +66,9 @@ import com.example.core.InvoiceLineItem
 import com.example.data.AiCatalogStore
 import com.example.data.AppEdition
 import com.example.data.ExtendedProfileStore
+import com.example.data.MerchantCatalogItem
+import com.example.data.MerchantOrderDoc
+import com.example.data.MerchantProductDoc
 import com.example.data.PartBroadcastRequest
 import com.example.ui.components.MerchantAiVaultTabContent
 import com.example.ui.components.MerchantPosTabContent
@@ -87,7 +90,13 @@ fun MerchantPosScreen(
     currencyCode: String,
     isEnglish: Boolean,
     onToggleCurrency: () -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    isGuestMode: Boolean = true,
+    merchantUid: String? = null,
+    cloudProducts: List<MerchantProductDoc> = emptyList(),
+    cloudOrders: List<MerchantOrderDoc> = emptyList(),
+    onSyncProduct: ((MerchantCatalogItem) -> Unit)? = null,
+    onUpdateOrderStatus: ((merchantId: String, orderId: String, nextStatus: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val catalogStore = remember(context) { AiCatalogStore(context) }
@@ -140,8 +149,16 @@ fun MerchantPosScreen(
     val inlinePrices = remember { mutableStateMapOf("req_101" to "650", "req_102" to "1450", "req_103" to "1150") }
     val inlineConditions = remember { mutableStateMapOf("req_101" to "جديد", "req_102" to "جديد", "req_103" to "استيراد") }
 
-    val pendingCount = requests.count { it.status == "PENDING" }
-    val deliveringCount = requests.count { it.status == "QUOTED" }
+    val pendingCount = if (!isGuestMode) {
+        cloudOrders.count { it.status == "PENDING" }
+    } else {
+        requests.count { it.status == "PENDING" }
+    }
+    val deliveringCount = if (!isGuestMode) {
+        cloudOrders.count { it.status == "ACCEPTED" || it.status == "READY" || it.status == "DISPATCHED" }
+    } else {
+        requests.count { it.status == "QUOTED" }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Persistent Store Header matching Image 5
@@ -269,6 +286,155 @@ fun MerchantPosScreen(
                 onNotify = onNotify
             )
             else -> {
+                if (!isGuestMode) {
+                    val shownCloud = when (orderFilter) {
+                        "PENDING" -> cloudOrders.filter { it.status == "PENDING" }
+                        "QUOTED" -> cloudOrders.filter { it.status == "ACCEPTED" || it.status == "READY" || it.status == "DISPATCHED" }
+                        else -> cloudOrders.filter { it.status == "COMPLETED" || it.status == "UNAVAILABLE" || it.status == "CANCELLED" }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().testTag("merchant_cloud_orders_list"),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            Surface(
+                                color = RouteEmeraldSoft,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "وضع المزامنة السحابية الحقيقية • ${cloudProducts.size} منتج متزامن • ${cloudOrders.size} طلب فعلي",
+                                    color = RouteEmeraldDark,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                        item {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = orderFilter == "PENDING",
+                                    onClick = { orderFilter = "PENDING" },
+                                    label = { Text("طلبات جديدة ($pendingCount)", fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MonoBlack,
+                                        selectedLabelColor = PremiumGold
+                                    )
+                                )
+                                FilterChip(
+                                    selected = orderFilter == "QUOTED",
+                                    onClick = { orderFilter = "QUOTED" },
+                                    label = { Text("قيد التجهيز ($deliveringCount)", fontWeight = FontWeight.Bold) }
+                                )
+                                FilterChip(
+                                    selected = orderFilter == "COMPLETED",
+                                    onClick = { orderFilter = "COMPLETED" },
+                                    label = { Text("مكتملة / ملغاة", fontWeight = FontWeight.Bold) }
+                                )
+                            }
+                        }
+                        if (shownCloud.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(24.dp).fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = RouteEmerald, modifier = Modifier.size(34.dp))
+                                        Text("لا توجد طلبات سحابية في هذا القسم حالياً", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "عند إرسال فني أو عميل لطلب شراء قطعة غيار من متجرك سيظهر هنا فوراً من قاعدة البيانات المركزية.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(shownCloud, key = { it.id }) { ord ->
+                                val oId = ord.id
+                                val mId = ord.merchantId.ifBlank { merchantUid.orEmpty() }
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    shape = RoundedCornerShape(20.dp),
+                                    border = BorderStroke(1.5.dp, if (ord.status == "PENDING") PremiumGold else MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth().testTag("cloud_order_card_$oId")
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("طلب #$oId", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleSmall)
+                                            Surface(
+                                                color = if (ord.status == "PENDING") PremiumGoldSoft else RouteEmeraldSoft,
+                                                shape = RoundedCornerShape(50.dp)
+                                            ) {
+                                                Text(
+                                                    text = ord.status,
+                                                    color = if (ord.status == "PENDING") PremiumGoldDark else RouteEmeraldDark,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(ord.partName.ifBlank { "قطعة غيار" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "الكمية: ${ord.qty} • الإجمالي: ${formatMerchantMoney(ord.totalEgp.toInt(), currencyCode)}" +
+                                                if (!ord.relatedTicketId.isNullOrBlank()) " • مرتبط بالبلاغ #${ord.relatedTicketId}" else "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (mId.isNotBlank() && onUpdateOrderStatus != null) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                when (ord.status) {
+                                                    "PENDING" -> {
+                                                        Button(
+                                                            onClick = { onUpdateOrderStatus(mId, oId, "ACCEPTED") },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                                                            modifier = Modifier.weight(1f).height(48.dp)
+                                                        ) { Text("قبول وتجهيز") }
+                                                        OutlinedButton(
+                                                            onClick = { onUpdateOrderStatus(mId, oId, "UNAVAILABLE") },
+                                                            modifier = Modifier.weight(1f).height(48.dp)
+                                                        ) { Text("غير متوفر", color = EmergencyRed) }
+                                                    }
+                                                    "ACCEPTED" -> {
+                                                        Button(
+                                                            onClick = { onUpdateOrderStatus(mId, oId, "READY") },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = RouteEmerald, contentColor = MonoWhite),
+                                                            modifier = Modifier.weight(1f).height(48.dp)
+                                                        ) { Text("جاهز للتسليم") }
+                                                    }
+                                                    "READY" -> {
+                                                        Button(
+                                                            onClick = { onUpdateOrderStatus(mId, oId, "DISPATCHED") },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = RouteEmerald, contentColor = MonoWhite),
+                                                            modifier = Modifier.weight(1f).height(48.dp)
+                                                        ) { Text("تم التسليم للمندوب") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 val shown = when (orderFilter) {
                     "PENDING" -> requests.filter { it.status == "PENDING" }
                     "QUOTED" -> requests.filter { it.status == "QUOTED" }
@@ -279,6 +445,22 @@ fun MerchantPosScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item {
+                        Surface(
+                            color = PremiumGoldSoft,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, PremiumGold.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "وضع المعاينة المحلية (زائر) — اربط حساب Google لعرض طلبات Firestore الفعلية.",
+                                color = PremiumGoldDark,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                     item {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -498,6 +680,7 @@ fun MerchantPosScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

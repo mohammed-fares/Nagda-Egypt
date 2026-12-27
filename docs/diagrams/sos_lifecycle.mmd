@@ -1,0 +1,44 @@
+# مخطط دورة حياة طلب الاستغاثة (SOS) ودورة التاجر
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> NEW: createSosTicket (قفل active_sos_locks)
+    NEW --> SEARCHING
+    NEW --> WAITING: لا يوجد فني متاح (sos_waitlist)
+    NEW --> CANCELLED
+    NEW --> EXPIRED
+
+    SEARCHING --> WAITING
+    SEARCHING --> ASSIGNED: فني موثق (منع التعيين المزدوج)
+    SEARCHING --> REJECTED
+    SEARCHING --> CANCELLED
+    SEARCHING --> EXPIRED
+
+    WAITING --> SEARCHING
+    WAITING --> ASSIGNED
+    WAITING --> CANCELLED
+    WAITING --> EXPIRED
+
+    ASSIGNED --> ACCEPTED
+    ASSIGNED --> REJECTED
+    ASSIGNED --> SEARCHING
+    ASSIGNED --> WAITING
+    ASSIGNED --> CANCELLED
+
+    ACCEPTED --> ARRIVED: verifyArrivalAndReleaseDeposit (OTP معزول)
+    ACCEPTED --> SEARCHING
+    ACCEPTED --> CANCELLED
+
+    ARRIVED --> IN_PROGRESS
+    ARRIVED --> COMPLETED
+    ARRIVED --> CANCELLED
+
+    IN_PROGRESS --> COMPLETED
+    IN_PROGRESS --> CANCELLED
+
+    COMPLETED --> [*]
+    REJECTED --> [*]
+    CANCELLED --> [*]
+    EXPIRED --> [*]
+```

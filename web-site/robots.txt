@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /sandbox/
+
+Sitemap: https://nagda-egypt.com/sitemap.xml

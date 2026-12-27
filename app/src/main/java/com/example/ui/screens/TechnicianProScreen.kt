@@ -97,6 +97,7 @@ import com.example.ui.components.FaultVoiceReadoutButton
 import com.example.ui.components.ProtectedChatSheet
 import com.example.ui.components.PublicCarContactScreen
 import com.example.ui.components.QrArrivalScannerScreen
+import com.example.ui.components.RegisteredMerchantListing
 import com.example.ui.components.SparePartsLookupScreen
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TechnicianAcceptedSosManagementScreen
@@ -136,7 +137,11 @@ fun TechnicianProScreen(
     onSelectTier: (SubscriptionTier) -> Unit,
     onTopUpWallet: (Long) -> Unit,
     onWithdrawWallet: (Long, String) -> Unit = { _, _ -> },
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    onOpenChatTicket: ((String) -> Unit)? = null,
+    onToggleAvailability: ((String) -> Unit)? = null,
+    cloudMerchantListings: List<RegisteredMerchantListing> = emptyList(),
+    onCreateAtomicMerchantOrder: ((merchantId: String, productId: String, qty: Int, relatedTicketId: String?, onResult: (Result<String>) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val privacyStore = remember(context) { VehiclePrivacyStore(context) }
@@ -176,10 +181,17 @@ fun TechnicianProScreen(
     }
 
     val openTickets = sosRequests.filter {
-        (it.statusEnum == SosStatus.SEARCHING || it.statusEnum == SosStatus.ASSIGNED || it.statusEnum == SosStatus.ARRIVED) &&
+        (it.statusEnum == SosStatus.SEARCHING ||
+            it.statusEnum == SosStatus.WAITING ||
+            it.statusEnum == SosStatus.ASSIGNED ||
+            it.statusEnum == SosStatus.ACCEPTED ||
+            it.statusEnum == SosStatus.ARRIVED ||
+            it.statusEnum == SosStatus.IN_PROGRESS) &&
             it.id !in declinedIds
     }
-    val incomingSearchingTicket = openTickets.firstOrNull { it.statusEnum == SosStatus.SEARCHING }
+    val incomingSearchingTicket = openTickets.firstOrNull {
+        it.statusEnum == SosStatus.SEARCHING || it.statusEnum == SosStatus.WAITING
+    }
 
     LaunchedEffect(incomingSearchingTicket?.id) {
         val nextId = incomingSearchingTicket?.id ?: return@LaunchedEffect
@@ -187,6 +199,10 @@ fun TechnicianProScreen(
             autoPromptedIds = autoPromptedIds + nextId
             reviewTicketId = nextId
         }
+    }
+
+    LaunchedEffect(chatTarget?.id) {
+        chatTarget?.id?.let { onOpenChatTicket?.invoke(it) }
     }
 
     val lookupTicket = partsLookupTicket
@@ -204,7 +220,9 @@ fun TechnicianProScreen(
                 )
                 onNotify(msg)
             },
-            onNotify = onNotify
+            onNotify = onNotify,
+            cloudListings = cloudMerchantListings,
+            onCreateAtomicOrder = onCreateAtomicMerchantOrder
         )
         return
     }
@@ -231,12 +249,21 @@ fun TechnicianProScreen(
             onQrDecoded = { payload ->
                 val permanentSticker = QrCodeUtils.parseVehicleStickerPayload(payload)
                 if (permanentSticker != null) {
-                    if (scannerTicket.statusEnum == SosStatus.ASSIGNED) {
-                        val ok = onVerifyOtp(scannerTicket, scannerTicket.arrivalOtp)
-                        if (ok) {
+                    if (scannerTicket.statusEnum == SosStatus.ASSIGNED || scannerTicket.statusEnum == SosStatus.ACCEPTED) {
+                        val candidateOtp = scannerTicket.arrivalOtp
+                        val hasLocalPlainOtp = candidateOtp.length == 4 && candidateOtp.all(Char::isDigit)
+                        if (hasLocalPlainOtp) {
+                            val ok = onVerifyOtp(scannerTicket, candidateOtp)
+                            if (ok) {
+                                qrScannerTarget = null
+                                managedTicketId = scannerTicket.id
+                                onNotify("تم تأكيد الوصول عبر استيكر السيارة الدائم (${permanentSticker.memberCode}) ✓")
+                            }
+                        } else {
+                            // Cloud mode masks arrivalOtp from technicians for security; prompt manual 4-digit OTP or arrival QR.
                             qrScannerTarget = null
-                            managedTicketId = scannerTicket.id
-                            onNotify("تم تأكيد الوصول عبر استيكر السيارة الدائم (${permanentSticker.memberCode}) ✓")
+                            otpTarget = scannerTicket
+                            onNotify("تم التعرف على استيكر (${permanentSticker.memberCode}). أدخل كود الوصول (OTP) الظاهر على هاتف العميل.")
                         }
                     } else {
                         qrScannerTarget = null
@@ -259,7 +286,9 @@ fun TechnicianProScreen(
         return
     }
 
-    val reviewTicket = openTickets.firstOrNull { it.id == reviewTicketId && it.statusEnum == SosStatus.SEARCHING }
+    val reviewTicket = openTickets.firstOrNull {
+        it.id == reviewTicketId && (it.statusEnum == SosStatus.SEARCHING || it.statusEnum == SosStatus.WAITING)
+    }
     if (reviewTicket != null) {
         TechnicianResponseCountdownScreen(
             ticket = reviewTicket,
@@ -285,7 +314,12 @@ fun TechnicianProScreen(
 
     // Automatically route technician to the full Accepted SOS Management screen after approval
     val managedTicket = openTickets.firstOrNull {
-        it.id == managedTicketId && (it.statusEnum == SosStatus.ASSIGNED || it.statusEnum == SosStatus.ARRIVED)
+        it.id == managedTicketId && (
+            it.statusEnum == SosStatus.ASSIGNED ||
+                it.statusEnum == SosStatus.ACCEPTED ||
+                it.statusEnum == SosStatus.ARRIVED ||
+                it.statusEnum == SosStatus.IN_PROGRESS
+            )
     }
     if (managedTicket != null) {
         TechnicianAcceptedSosManagementScreen(
@@ -470,6 +504,7 @@ fun TechnicianProScreen(
                         val updated = techExtProfile.copy(techAvailable = !techExtProfile.techAvailable)
                         techExtProfile = updated
                         profileStore.save(AppEdition.TECHNICIAN, updated)
+                        onToggleAvailability?.invoke(if (updated.techAvailable) "AVAILABLE" else "OFFLINE")
                         onNotify(
                             if (updated.techAvailable) "أنت متاح الآن لاستقبال طلبات الاستغاثة ✓"
                             else "تم إيقاف استقبال الطلبات مؤقتاً."
@@ -764,7 +799,7 @@ fun TechnicianProScreen(
                         // Real Arabic TextToSpeech readout right on queue card (Image 2)
                         FaultVoiceReadoutButton(ticket = ticket)
 
-                        if (ticket.statusEnum == SosStatus.SEARCHING) {
+                        if (ticket.statusEnum == SosStatus.SEARCHING || ticket.statusEnum == SosStatus.WAITING) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -876,7 +911,7 @@ fun TechnicianProScreen(
                         }
 
                         // QR Scan / OTP Verification or Complete Job
-                        if (ticket.statusEnum != SosStatus.ARRIVED) {
+                        if (ticket.statusEnum != SosStatus.ARRIVED && ticket.statusEnum != SosStatus.IN_PROGRESS) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)

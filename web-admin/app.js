@@ -16,6 +16,8 @@
     "crm",
     "legal",
     "ops",
+    "escalations",
+    "simulation",
     "platform",
     "analytics",
     "rbac",
@@ -34,6 +36,15 @@
     brandConfig: null,
     sandboxAccounts: [],
     sandboxEvents: [],
+    envFilter: "ALL",
+    simSummary: null,
+    virtualUsers: [],
+    simScenarios: [],
+    demoOrders: [],
+    demoJobs: [],
+    serviceEscalations: [],
+    opsContactLogs: [],
+    demandGaps: [],
     commandOrders: [],
     workflowTasks: [],
     approvalRequests: [],
@@ -132,6 +143,14 @@
         brandCfg,
         sbxAccounts,
         sbxEvents,
+        simSummaryRes,
+        vUsers,
+        sScenarios,
+        dOrders,
+        dJobs,
+        escalations,
+        contactLogs,
+        gaps,
       ] = await Promise.all([
         fb.callFn("getCommandCenterMetrics").catch(() => null),
         fb.callFn("checkSocialOAuthReadiness").catch(() => null),
@@ -155,6 +174,14 @@
         fb.fetchDoc("system_settings/brand_config").catch(() => null),
         fb.fetchCollection("sandbox_accounts", 30, "updatedAt").catch(() => []),
         fb.fetchCollection("sandbox_events", 30).catch(() => []),
+        fb.callFn("getSimulationDashboardSummary").catch(() => null),
+        fb.fetchCollection("virtual_users", 50, "updatedAt").catch(() => []),
+        fb.fetchCollection("simulation_scenarios", 40, "updatedAt").catch(() => []),
+        fb.fetchCollection("merchant_demo_orders", 20).catch(() => []),
+        fb.fetchCollection("technician_demo_jobs", 20).catch(() => []),
+        fb.fetchCollection("service_escalations", 40).catch(() => []),
+        fb.fetchCollection("operations_contact_logs", 30, "attemptTimestamp").catch(() => []),
+        fb.fetchCollection("demand_gaps", 30).catch(() => []),
       ]);
       state.metrics = metricsRes || null;
       state.platformHealth = healthRes || null;
@@ -163,6 +190,14 @@
       state.brandConfig = brandCfg || null;
       state.sandboxAccounts = sbxAccounts || [];
       state.sandboxEvents = sbxEvents || [];
+      state.simSummary = simSummaryRes || null;
+      state.virtualUsers = vUsers || [];
+      state.simScenarios = sScenarios || [];
+      state.demoOrders = dOrders || [];
+      state.demoJobs = dJobs || [];
+      state.serviceEscalations = escalations || [];
+      state.opsContactLogs = contactLogs || [];
+      state.demandGaps = gaps || [];
       state.socialReadiness = socialRes?.platforms || [];
       state.commandOrders = orders;
       state.workflowTasks = tasks;
@@ -1072,6 +1107,9 @@
     if (window.NAGDA_PLATFORM_UI) {
       window.NAGDA_PLATFORM_UI.bind({ state, showToast, refreshLiveData });
     }
+    if (window.NAGDA_SIM_UI) {
+      window.NAGDA_SIM_UI.bind({ state, showToast, refreshLiveData, render });
+    }
   }
 
   function render() {
@@ -1090,6 +1128,8 @@
       crm: renderCrm,
       legal: renderLegal,
       ops: renderOps,
+      escalations: () => window.NAGDA_SIM_UI.renderEscalations({ state, isLive, formatTs, statusBadge }),
+      simulation: () => window.NAGDA_SIM_UI.renderSimulation({ state, isLive, kpiVal, formatTs, statusBadge }),
       platform: () => window.NAGDA_PLATFORM_UI.render({ state, isLive, kpiVal, formatTs, statusBadge }),
       analytics: renderAnalytics,
       rbac: renderRbac,

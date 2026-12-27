@@ -732,6 +732,80 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // --- Central Virtual Users Control Center & Simulation Engine (Strictly Isolated SANDBOX) ---
+    match /virtual_users/{virtualUserId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /virtual_user_sessions/{sessionId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /simulation_scenarios/{scenarioId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /simulation_schedules/{scheduleId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /simulation_events/{eventId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /simulation_audit_logs/{logId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Isolated DEMO / SIMULATED Training Records (Never visible to real customers/inventory/finance) ---
+    match /merchant_demo_orders/{demoOrderId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /technician_demo_jobs/{demoJobId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /customer_demo_requests/{demoRequestId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Operations Command & Service Recovery Center (RBAC-scoped, Server-only writes) ---
+    match /service_escalations/{escalationId} {
+      allow get, list: if isAdmin() || isOps() || isSupport() || isAuditor();
+      allow write: if false;
+    }
+
+    match /operations_assignments/{assignmentId} {
+      allow get, list: if isAdmin() || isOps() || isSupport() || isAuditor();
+      allow write: if false;
+    }
+
+    match /operations_contact_logs/{contactLogId} {
+      allow get, list: if isAdmin() || isOps() || isSupport() || isAuditor();
+      allow write: if false;
+    }
+
+    match /operations_notes/{noteId} {
+      allow get, list: if isAdmin() || isOps() || isSupport() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Unfulfilled Demand Gaps Analytics (Server-only writes via recordDemandGap) ---
+    match /demand_gaps/{gapId} {
+      allow get, list: if isAdmin() || isOps() || isFinance() || isAuditor();
+      allow write: if false;
+    }
+
     // --- Merchant AI Catalog Uploads ---
     function isValidMerchantUpload(data) {
       return data.merchantId is string && data.merchantId.size() >= 1 && data.merchantId.size() <= 128 &&

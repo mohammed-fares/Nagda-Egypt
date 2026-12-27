@@ -1,0 +1,49 @@
+# مخطط المعمارية الشاملة لمنظومة نجدة مصر (Nagda Egypt)
+
+```mermaid
+flowchart TB
+    subgraph ANDROID["تطبيق Android واحد متعدد الأدوار (com.aistudio.nagdaegypt.kqrzm)"]
+        direction LR
+        CUST["وضع العميل\nAppEdition.CUSTOMER"]
+        TECH["وضع الفني\nAppEdition.TECHNICIAN"]
+        MERCH["وضع التاجر\nAppEdition.MERCHANT\n(محلي حالياً / AiCatalogStore)"]
+        ADM_APP["لوحة العمليات الداخلية\nAppEdition.ADMIN\n(ControlPanelScreen)"]
+    end
+
+    subgraph WEB["بوابات الويب المستقلة"]
+        W_ADMIN["لوحة التحكم والإدارة\nweb-admin/ (16 قسماً)\nFirebase Web SDK v12"]
+        W_SITE["الموقع الرسمي\nweb-site/\n(HTML/CSS/JS ثابت)"]
+    end
+
+    subgraph BACKEND["الخادم الموحد — Firebase (gen-lang-client-0208522307)"]
+        AUTH["Firebase Authentication\nGoogle CredentialManager + Custom Claims"]
+        APPCHECK["Firebase App Check\nreCAPTCHA / Debug"]
+        AI_LOGIC["Firebase AI Logic\ngemini-4-hydrogen / gemini-3.5-flash-lite"]
+        FCM["Firebase Cloud Messaging\n4 قنوات + أوامر أجهزة آمنة"]
+        CF["Cloud Functions (35 مُصدَّرة فعلياً)\nindex.js + commandCenter + sosWorkflow + platformControl\n(+14 غير مُصدَّرة في growthHub.js)"]
+        DB[("Firestore Named Database\nai-studio-android-754b960c-dbd0-4eaa-a0a4-b3652f0691cc\n+ firestore.rules (773 سطراً)")]
+    end
+
+    subgraph EXT["تكاملات خارجية (غير مهيأة محلياً / تحتاج مفاتيح)"]
+        PAY["Paymob / Stripe\nPAYMENT_PROVIDER_NOT_CONFIGURED"]
+        SMS["SMS / WhatsApp OTP\nوضع معاينة محلية"]
+        SOCIAL["منصات التواصل والإعلانات\nCONFIGURATION_REQUIRED"]
+        VOIP["VoIP / WebRTC\nلا يوجد خادم إشارات"]
+    end
+
+    CUST & TECH & ADM_APP --> AUTH
+    CUST & TECH & ADM_APP --> AI_LOGIC
+    CUST & TECH & ADM_APP --> FCM
+    CUST & TECH --> CF
+    CUST & TECH --> DB
+    MERCH -. "غير مربوط بعد بـ Firestore" .-> CF
+    W_ADMIN -. "يتطلب firebase-config.js" .-> AUTH
+    W_ADMIN -. "يتطلب firebase-config.js" .-> CF
+    W_SITE -. "يتطلب window.NAGDA_CONTACT_ENDPOINT" .-> CF
+    CF --> DB
+    CF --> FCM
+    CF -.-> PAY
+    CF -.-> SOCIAL
+    ANDROID -.-> SMS
+    ANDROID -.-> VOIP
+```

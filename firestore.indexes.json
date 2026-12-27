@@ -183,6 +183,54 @@
         { "fieldPath": "settingId", "order": "ASCENDING" },
         { "fieldPath": "version", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "virtual_users",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "simulationRole", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "virtual_users",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "targetApplication", "order": "ASCENDING" },
+        { "fieldPath": "testRegion", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "simulation_events",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "scenarioId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "service_escalations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "escalationStatus", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "operations_contact_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "escalationId", "order": "ASCENDING" },
+        { "fieldPath": "attemptTimestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "demand_gaps",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "district", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

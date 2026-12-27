@@ -89,6 +89,7 @@ import com.example.data.DEFAULT_TECH_SKILL_OPTIONS
 import com.example.data.ExtendedProfile
 import com.example.data.ExtendedProfileStore
 import com.example.data.FuelType
+import com.example.data.InvoiceDoc
 import com.example.data.SosRequest
 import com.example.data.SosStatus
 import com.example.data.Vehicle
@@ -130,7 +131,8 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onNotify: (String) -> Unit,
     onOpenControlPanel: (() -> Unit)? = null,
-    onQuickWalletAction: ((isWithdraw: Boolean, methodLabel: String) -> Unit)? = null
+    onQuickWalletAction: ((isWithdraw: Boolean, methodLabel: String) -> Unit)? = null,
+    invoices: List<InvoiceDoc> = emptyList()
 ) {
     val context = LocalContext.current
     val store = remember(context) { ExtendedProfileStore(context) }
@@ -1090,6 +1092,7 @@ fun ProfileScreen(
                     )
                 }
                 items(warranties, key = { it.id }) { ticket ->
+                    val inv = invoices.firstOrNull { it.ticketId == ticket.id }
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(16.dp),
@@ -1104,7 +1107,11 @@ fun ProfileScreen(
                             Column {
                                 Text("${ticket.vehicleLabel} — ${ticket.faultCategory}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "فاتورة مسجلة: ${ticket.repairTotalEgp + ticket.dispatchFeeEgp} ج.م • ضمان ضد تكرار العطل سارٍ",
+                                    text = if (inv != null) {
+                                        "فاتورة رسمية #${inv.invoiceId.takeLast(6)}: ${inv.totalEgp} ج.م • ضمان ضد تكرار العطل سارٍ"
+                                    } else {
+                                        "فاتورة مسجلة: ${ticket.repairTotalEgp + ticket.dispatchFeeEgp} ج.م • ضمان ضد تكرار العطل سارٍ"
+                                    },
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }

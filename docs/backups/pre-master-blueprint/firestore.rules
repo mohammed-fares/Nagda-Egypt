@@ -1,0 +1,773 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function tokenRole() { return request.auth.token.get('role', ''); }
+    function hasAnyRole(roles) { return isSignedIn() && (tokenRole() in roles); }
+
+    // Role Hierarchy (supports both legacy operational roles & new executive command roles)
+    function isSuperAdmin() {
+      return isSignedIn() && tokenRole() in ['OWNER', 'SUPER_ADMIN'];
+    }
+    function isExecutive() {
+      return isSuperAdmin() || hasAnyRole(['EXECUTIVE_MANAGER']);
+    }
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        tokenRole() in ['OWNER', 'SUPER_ADMIN', 'EXECUTIVE_MANAGER', 'ADMIN']
+      );
+    }
+    function isDeptManager() {
+      return isAdmin() || hasAnyRole(['DEPARTMENT_MANAGER', 'OPERATIONS', 'FINANCE', 'REVIEWER']);
+    }
+    function isEmployee() {
+      return isDeptManager() || hasAnyRole(['EMPLOYEE', 'SUPPORT']);
+    }
+    function isOps() {
+      return isAdmin() || hasAnyRole(['DEPARTMENT_MANAGER', 'OPERATIONS']);
+    }
+    function isFinance() {
+      return isAdmin() || hasAnyRole(['FINANCE']);
+    }
+    function isReviewer() {
+      return isAdmin() || hasAnyRole(['REVIEWER']);
+    }
+    function isSupport() {
+      return isAdmin() || hasAnyRole(['SUPPORT', 'OPERATIONS', 'EMPLOYEE']);
+    }
+    function isAuditor() {
+      return isAdmin() || hasAnyRole(['AUDITOR', 'OPERATIONS', 'FINANCE', 'REVIEWER', 'SUPPORT', 'DEPARTMENT_MANAGER']);
+    }
+    function isVerifiedTech() {
+      return isSignedIn() &&
+        tokenRole() == 'TECHNICIAN' &&
+        request.auth.token.get('verified', false) == true;
+    }
+    function isVerifiedMerchant() {
+      return isSignedIn() &&
+        tokenRole() == 'MERCHANT' &&
+        request.auth.token.get('verified', false) == true;
+    }
+    function isContentManager() {
+      return isAdmin() || hasAnyRole(['CONTENT_MANAGER', 'EXECUTIVE_MANAGER']);
+    }
+    function isValidTimestamp(ts) { return ts is timestamp && ts <= request.time; }
+
+    function isUnifiedSosStatus(s) {
+      return s in [
+        'NEW', 'SEARCHING', 'WAITING', 'ASSIGNED', 'ACCEPTED', 'ARRIVED',
+        'IN_PROGRESS', 'COMPLETED', 'REJECTED', 'CANCELLED', 'EXPIRED',
+        'EMERGENCY_TRIGGERED', 'SEARCHING_TECH'
+      ];
+    }
+
+    function isAllowedStaffRole(r) {
+      return r in [
+        'CUSTOMER', 'TECHNICIAN', 'MERCHANT', 'SUPPORT',
+        'OPERATIONS', 'FINANCE', 'REVIEWER', 'CONTENT_MANAGER', 'ADMIN', 'SUPER_ADMIN',
+        'OWNER', 'EXECUTIVE_MANAGER', 'DEPARTMENT_MANAGER', 'EMPLOYEE',
+        'AI_AGENT', 'AUDITOR'
+      ];
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+        isAllowedStaffRole(data.preferredRole) &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.cancellationCount is int && data.cancellationCount >= 0 && data.cancellationCount <= 1000 &&
+        data.kycStatus in ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'SUSPENDED'] &&
+        data.subscriptionTier in ['NONE', 'SILVER', 'GOLD'] &&
+        data.walletBalanceEgp is int && data.walletBalanceEgp >= 0 && data.walletBalanceEgp <= 1000000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isNeutralInitialProfile(data) {
+      return data.preferredRole == 'CUSTOMER' &&
+        data.rating == 0 &&
+        data.cancellationCount == 0 &&
+        data.kycStatus == 'PENDING' &&
+        data.subscriptionTier == 'NONE' &&
+        data.walletBalanceEgp == 0;
+    }
+
+    function isValidVehicle(data) {
+      return data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 50 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 60 &&
+        data.year is int && data.year >= 1970 && data.year <= 2030 &&
+        data.fuelType in ['PETROL', 'DIESEL', 'HYBRID', 'ELECTRIC', 'GAS'] &&
+        data.plateNumber is string && data.plateNumber.size() >= 1 && data.plateNumber.size() <= 30 &&
+        (!('color' in data) || data.color == null || (data.color is string && data.color.size() <= 40)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSosRequest(data) {
+      return data.vehicleLabel is string && data.vehicleLabel.size() >= 1 && data.vehicleLabel.size() <= 120 &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+        data.landmark is string && data.landmark.size() >= 1 && data.landmark.size() <= 160 &&
+        data.faultCategory is string && data.faultCategory.size() >= 1 && data.faultCategory.size() <= 60 &&
+        data.descriptionText is string && data.descriptionText.size() >= 1 && data.descriptionText.size() <= 1000 &&
+        (!('aiDiagnosis' in data) || data.aiDiagnosis == null || (data.aiDiagnosis is string && data.aiDiagnosis.size() <= 1500)) &&
+        (!('aiEstimatedEgp' in data) || data.aiEstimatedEgp == null || (data.aiEstimatedEgp is string && data.aiEstimatedEgp.size() <= 100)) &&
+        (!('aiUrgency' in data) || data.aiUrgency == null || (data.aiUrgency is string && data.aiUrgency.size() <= 40)) &&
+        (!('aiRecommendedRole' in data) || data.aiRecommendedRole == null || (data.aiRecommendedRole is string && data.aiRecommendedRole.size() <= 80)) &&
+        (!('aiSafetyTip' in data) || data.aiSafetyTip == null || (data.aiSafetyTip is string && data.aiSafetyTip.size() <= 500)) &&
+        data.arrivalOtp is string && data.arrivalOtp.size() == 4 && data.arrivalOtp.matches('^[0-9]{4}$') &&
+        isUnifiedSosStatus(data.status) &&
+        (!('assignedTechName' in data) || data.assignedTechName == null || (data.assignedTechName is string && data.assignedTechName.size() <= 80)) &&
+        (!('assignedTechPhoneMasked' in data) || data.assignedTechPhoneMasked == null || (data.assignedTechPhoneMasked is string && data.assignedTechPhoneMasked.size() <= 30)) &&
+        (!('assignedTechEtaMin' in data) || data.assignedTechEtaMin == null || (data.assignedTechEtaMin is int && data.assignedTechEtaMin >= 0 && data.assignedTechEtaMin <= 180)) &&
+        data.slaDeadlineMinutes is int && data.slaDeadlineMinutes >= 5 && data.slaDeadlineMinutes <= 180 &&
+        data.dispatchFeeEgp is int && data.dispatchFeeEgp >= 0 && data.dispatchFeeEgp <= 50000 &&
+        data.scooterFeeEgp is int && data.scooterFeeEgp >= 0 && data.scooterFeeEgp <= 10000 &&
+        data.repairTotalEgp is int && data.repairTotalEgp >= 0 && data.repairTotalEgp <= 500000 &&
+        data.escrowHeld is bool &&
+        data.warrantyActive is bool &&
+        (!('delayedFlag' in data) || data.delayedFlag == null || data.delayedFlag is bool) &&
+        (!('customerRating' in data) || data.customerRating == null || (data.customerRating is int && data.customerRating >= 0 && data.customerRating <= 5)) &&
+        (!('ratingComment' in data) || data.ratingComment == null || (data.ratingComment is string && data.ratingComment.size() <= 400)) &&
+        (!('latitude' in data) || data.latitude == null || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || data.longitude == null || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+        (!('locationLink' in data) || data.locationLink == null || (data.locationLink is string && data.locationLink.size() <= 300)) &&
+        (!('mediaSummary' in data) || data.mediaSummary == null || (data.mediaSummary is string && data.mediaSummary.size() <= 200)) &&
+        (!('obdCodes' in data) || data.obdCodes == null || (data.obdCodes is string && data.obdCodes.size() <= 200)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isSafeInitialSosRequest(data) {
+      return data.status in ['NEW', 'SEARCHING'] &&
+        data.repairTotalEgp == 0 &&
+        data.escrowHeld == false &&
+        data.warrantyActive == false &&
+        (!('delayedFlag' in data) || data.delayedFlag == false) &&
+        (!('assignedTechName' in data) || data.assignedTechName == null) &&
+        (!('assignedTechPhoneMasked' in data) || data.assignedTechPhoneMasked == null) &&
+        (!('assignedTechEtaMin' in data) || data.assignedTechEtaMin == null);
+    }
+
+    function isValidChatMessage(data) {
+      return data.requestId is string && data.requestId.size() >= 1 && data.requestId.size() <= 128 &&
+        data.senderRole in ['CUSTOMER', 'TECHNICIAN', 'MERCHANT', 'SUPPORT', 'SYSTEM'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
+        data.flaggedFraud is bool &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMarketingCampaign(data) {
+      return data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 200 &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 60 &&
+        data.campaignType in ['ORGANIC', 'PAID'] &&
+        data.targetDistrict is string && data.targetDistrict.size() >= 1 && data.targetDistrict.size() <= 80 &&
+        data.copyText is string && data.copyText.size() >= 1 && data.copyText.size() <= 2000 &&
+        data.reelScript is string && data.reelScript.size() >= 1 && data.reelScript.size() <= 2500 &&
+        data.ctaText is string && data.ctaText.size() >= 1 && data.ctaText.size() <= 200 &&
+        data.estimatedRoiTag is string && data.estimatedRoiTag.size() >= 1 && data.estimatedRoiTag.size() <= 120 &&
+        data.publishSlot is string && data.publishSlot.size() >= 1 && data.publishSlot.size() <= 120 &&
+        data.status in ['DRAFT', 'SCHEDULED', 'PUBLISHED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeviceToken(data) {
+      return data.token is string && data.token.size() >= 16 && data.token.size() <= 4096 &&
+        data.platform in ['ANDROID', 'IOS', 'WEB'] &&
+        isAllowedStaffRole(data.role) &&
+        (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 30)) &&
+        (!('androidVersion' in data) || (data.androidVersion is string && data.androidVersion.size() <= 30)) &&
+        (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 80)) &&
+        (!('fcmEnabled' in data) || data.fcmEnabled is bool) &&
+        (!('syncStatus' in data) || (data.syncStatus is string && data.syncStatus.size() <= 30)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMerchantProduct(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.priceEgp is int && data.priceEgp >= 1 && data.priceEgp <= 1000000 &&
+        data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 100000 &&
+        (!('oemCode' in data) || (data.oemCode is string && data.oemCode.size() <= 60)) &&
+        (!('compatibleCars' in data) || (data.compatibleCars is string && data.compatibleCars.size() <= 200)) &&
+        (!('condition' in data) || (data.condition is string && data.condition.size() <= 40)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- User Profile ---
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAuditor()) && isValidId(userId);
+      allow list: if isOwner(userId) || isAuditor();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'district', 'preferredRole', 'rating', 'cancellationCount', 'kycStatus', 'subscriptionTier', 'walletBalanceEgp', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'phone', 'district', 'preferredRole', 'rating', 'cancellationCount', 'kycStatus', 'subscriptionTier', 'walletBalanceEgp', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId) &&
+        (isAdmin() || isNeutralInitialProfile(incoming()));
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'district', 'updatedAt'])) ||
+          (isReviewer() &&
+            incoming().walletBalanceEgp == existing().walletBalanceEgp &&
+            incoming().preferredRole == existing().preferredRole &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['kycStatus', 'updatedAt'])) ||
+          (isAdmin() &&
+            incoming().walletBalanceEgp == existing().walletBalanceEgp &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'district', 'preferredRole',
+              'kycStatus', 'subscriptionTier', 'cancellationCount', 'rating', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(userId);
+
+      // --- FCM Device Tokens & Non-Sensitive Telemetry ---
+      match /devices/{deviceId} {
+        allow get, list: if (isOwner(userId) || isOps() || isSupport()) && isValidId(userId);
+        allow create, update: if isOwner(userId) &&
+          isValidId(deviceId) &&
+          incoming().keys().hasAll(['token', 'platform', 'role', 'updatedAt']) &&
+          incoming().keys().hasOnly(['token', 'platform', 'role', 'appVersion', 'androidVersion', 'deviceModel', 'fcmEnabled', 'syncStatus', 'updatedAt']) &&
+          isValidDeviceToken(incoming());
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      }
+
+      // --- In-App Notifications Inbox (Server-created) ---
+      match /notifications/{notifId} {
+        allow get, list: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+        allow create, delete: if false;
+        allow update: if isOwner(userId) &&
+          isValidId(notifId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']);
+      }
+
+      // --- Vehicles ---
+      match /vehicles/{vehicleId} {
+        allow get: if (isOwner(userId) || isOps() || isSupport()) && isValidId(vehicleId);
+        allow list: if isOwner(userId) || isOps() || isSupport();
+
+        allow create: if isOwner(userId) &&
+          isValidId(vehicleId) &&
+          incoming().keys().hasAll(['brand', 'model', 'year', 'fuelType', 'plateNumber', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['brand', 'model', 'year', 'fuelType', 'plateNumber', 'color', 'createdAt', 'updatedAt']) &&
+          isValidVehicle(incoming());
+
+        allow update: if isOwner(userId) &&
+          isValidId(vehicleId) &&
+          isValidVehicle(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['brand', 'model', 'year', 'fuelType', 'plateNumber', 'color', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(vehicleId);
+      }
+
+      // --- Private User SOS Requests (kept for backward compatibility) ---
+      match /sosRequests/{requestId} {
+        allow get: if (isOwner(userId) || isOps() || isSupport()) && isValidId(requestId);
+        allow list: if isOwner(userId) || isOps() || isSupport();
+
+        allow create: if isOwner(userId) &&
+          isValidId(requestId) &&
+          incoming().keys().hasAll(['vehicleLabel', 'district', 'landmark', 'faultCategory', 'descriptionText', 'arrivalOtp', 'status', 'slaDeadlineMinutes', 'dispatchFeeEgp', 'scooterFeeEgp', 'repairTotalEgp', 'escrowHeld', 'warrantyActive', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['vehicleLabel', 'district', 'landmark', 'faultCategory', 'descriptionText', 'aiDiagnosis', 'aiEstimatedEgp', 'aiUrgency', 'aiRecommendedRole', 'aiSafetyTip', 'arrivalOtp', 'status', 'assignedTechName', 'assignedTechPhoneMasked', 'assignedTechEtaMin', 'slaDeadlineMinutes', 'dispatchFeeEgp', 'scooterFeeEgp', 'repairTotalEgp', 'escrowHeld', 'warrantyActive', 'delayedFlag', 'customerRating', 'ratingComment', 'latitude', 'longitude', 'locationLink', 'mediaSummary', 'obdCodes', 'createdAt', 'updatedAt']) &&
+          isValidSosRequest(incoming()) &&
+          isSafeInitialSosRequest(incoming());
+
+        allow update: if isSignedIn() &&
+          isValidId(requestId) &&
+          isValidSosRequest(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().arrivalOtp == existing().arrivalOtp && (
+            (isOwner(userId) &&
+              existing().status in ['NEW', 'SEARCHING'] &&
+              incoming().status == 'CANCELLED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (isOwner(userId) &&
+              existing().status in ['NEW', 'SEARCHING', 'ASSIGNED', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'] &&
+              incoming().delayedFlag == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['delayedFlag', 'updatedAt'])) ||
+            (isOwner(userId) &&
+              existing().status == 'COMPLETED' &&
+              incoming().status == 'COMPLETED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['customerRating', 'ratingComment', 'updatedAt'])) ||
+            (isOps() &&
+              existing().status in ['NEW', 'SEARCHING', 'ASSIGNED', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'assignedTechName', 'assignedTechPhoneMasked', 'assignedTechEtaMin',
+                'scooterFeeEgp', 'repairTotalEgp', 'escrowHeld', 'warrantyActive', 'delayedFlag',
+                'updatedAt'
+              ]))
+          );
+
+        allow delete: if false;
+      }
+
+      // --- Anti-Fraud Chat Messages ---
+      match /chatMessages/{messageId} {
+        allow get: if (isOwner(userId) || isSupport()) && isValidId(messageId);
+        allow list: if isOwner(userId) || isSupport();
+
+        allow create: if isSignedIn() &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['requestId', 'senderRole', 'text', 'flaggedFraud', 'createdAt']) &&
+          incoming().keys().hasOnly(['requestId', 'senderRole', 'text', 'flaggedFraud', 'createdAt']) &&
+          isValidChatMessage(incoming()) &&
+          (
+            (isOwner(userId) && incoming().senderRole == 'CUSTOMER') ||
+            isAdmin() ||
+            (hasAnyRole(['SUPPORT']) && incoming().senderRole == 'SUPPORT') ||
+            (isVerifiedTech() && incoming().senderRole == 'TECHNICIAN') ||
+            (isVerifiedMerchant() && incoming().senderRole == 'MERCHANT')
+          );
+
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // --- AI Marketing Campaigns (Admin only) ---
+      match /marketingCampaigns/{campaignId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(campaignId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isAdmin() &&
+          isValidId(campaignId) &&
+          incoming().keys().hasAll(['topic', 'platform', 'campaignType', 'targetDistrict', 'copyText', 'reelScript', 'ctaText', 'estimatedRoiTag', 'publishSlot', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['topic', 'platform', 'campaignType', 'targetDistrict', 'copyText', 'reelScript', 'ctaText', 'estimatedRoiTag', 'publishSlot', 'status', 'createdAt', 'updatedAt']) &&
+          isValidMarketingCampaign(incoming());
+
+        allow update: if isAdmin() &&
+          isValidId(campaignId) &&
+          isValidMarketingCampaign(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'copyText', 'reelScript', 'publishSlot', 'updatedAt']);
+
+        allow delete: if isAdmin() && isValidId(campaignId);
+      }
+
+      // --- Wallet Ledger (Server-only immutable ledger) ---
+      match /walletTransactions/{txId} {
+        allow get: if (isOwner(userId) || isFinance()) && isValidId(txId);
+        allow list: if isOwner(userId) || isFinance();
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // --- Shared Real-Time SOS Tickets (Secret OTP Isolated!) ---
+    function isValidSosTicket(data, ticketId) {
+      return data.ticketId is string && data.ticketId == ticketId &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isUnifiedSosStatus(data.status) &&
+        data.customer is map &&
+        data.customer.keys().hasAll(['uid', 'name', 'phone']) &&
+        data.customer.uid == data.ownerUid &&
+        data.customer.name is string && data.customer.name.size() <= 80 &&
+        data.customer.phone is string && data.customer.phone.size() <= 30 &&
+        data.vehicle is map &&
+        data.vehicle.keys().hasAll(['brandModel', 'plateNumber']) &&
+        data.vehicle.brandModel is string && data.vehicle.brandModel.size() <= 120 &&
+        data.vehicle.plateNumber is string && data.vehicle.plateNumber.size() <= 30 &&
+        data.location is map &&
+        data.location.keys().hasAll(['lat', 'lng', 'address']) &&
+        data.location.lat is number && data.location.lat >= -90 && data.location.lat <= 90 &&
+        data.location.lng is number && data.location.lng >= -180 && data.location.lng <= 180 &&
+        data.location.address is string && data.location.address.size() <= 200 &&
+        data.finance is map &&
+        data.finance.keys().hasAll(['depositAmount', 'depositStatus']) &&
+        data.finance.depositAmount is int && data.finance.depositAmount >= 0 && data.finance.depositAmount <= 50000 &&
+        data.finance.depositStatus in ['LOCKED', 'RELEASED', 'REFUNDED'] &&
+        (!('assignedTechUid' in data) || data.assignedTechUid == null || (data.assignedTechUid is string && data.assignedTechUid.size() <= 128)) &&
+        (!('diagnosis' in data) || (
+          data.diagnosis is map &&
+          data.diagnosis.category is string && data.diagnosis.category.size() <= 60 &&
+          data.diagnosis.quickTags is list && data.diagnosis.quickTags.size() <= 15 &&
+          data.diagnosis.audioUrl is string && data.diagnosis.audioUrl.size() <= 500 &&
+          data.diagnosis.photoUrl is string && data.diagnosis.photoUrl.size() <= 500 &&
+          data.diagnosis.aiSummary is string && data.diagnosis.aiSummary.size() <= 1500
+        )) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /sos_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        existing().ownerUid == request.auth.uid ||
+        isOps() || isSupport() || isFinance() || isVerifiedTech()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        isOps() || isSupport() || isFinance() || isVerifiedTech()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(ticketId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status in ['NEW', 'SEARCHING', 'EMERGENCY_TRIGGERED', 'SEARCHING_TECH'] &&
+        incoming().finance.depositStatus == 'LOCKED' &&
+        !('arrivalOtp' in incoming().finance) &&
+        (!('assignedTechUid' in incoming()) || incoming().assignedTechUid == null) &&
+        incoming().keys().hasAll(['ticketId', 'ownerUid', 'status', 'customer', 'vehicle', 'location', 'finance', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ticketId', 'ownerUid', 'status', 'customer', 'vehicle', 'location', 'finance', 'diagnosis', 'assignedTechUid', 'createdAt', 'updatedAt']) &&
+        isValidSosTicket(incoming(), ticketId);
+
+      allow update: if isSignedIn() &&
+        isValidId(ticketId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().ticketId == existing().ticketId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().customer.uid == existing().customer.uid &&
+        incoming().finance == existing().finance &&
+        isValidSosTicket(incoming(), ticketId) && (
+          (existing().ownerUid == request.auth.uid &&
+            existing().status in ['NEW', 'SEARCHING', 'WAITING', 'EMERGENCY_TRIGGERED', 'SEARCHING_TECH'] &&
+            incoming().status in ['SEARCHING', 'SEARCHING_TECH', 'CANCELLED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'diagnosis', 'updatedAt'])) ||
+          (isOps() &&
+            existing().status in ['NEW', 'SEARCHING', 'WAITING', 'ASSIGNED', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS', 'EMERGENCY_TRIGGERED', 'SEARCHING_TECH'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'diagnosis', 'assignedTechUid', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      match /secrets/{secretId} {
+        allow get: if isSignedIn() && secretId == 'arrival' && (
+          get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+          isAdmin() || isOps()
+        );
+        allow list: if false;
+        allow create: if isSignedIn() &&
+          secretId == 'arrival' &&
+          incoming().keys().hasAll(['ownerUid', 'arrivalOtp', 'createdAt']) &&
+          incoming().keys().hasOnly(['ownerUid', 'arrivalOtp', 'createdAt']) &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().arrivalOtp is string && incoming().arrivalOtp.matches('^[0-9]{4}$') &&
+          isValidTimestamp(incoming().createdAt);
+        allow update, delete: if false;
+      }
+
+      match /events/{eventId} {
+        allow get, list: if isSignedIn() && (
+          get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.assignedTechUid == request.auth.uid ||
+          isOps() || isSupport() || isFinance()
+        );
+        allow write: if false;
+      }
+
+      // --- Shared Realtime Chat per Ticket (Owner + Assigned Tech + Ops/Support ONLY) ---
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && (
+          get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+          (isVerifiedTech() &&
+            get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.assignedTechUid == request.auth.uid) ||
+          isOps() || isSupport()
+        );
+        // Client writes must never spoof senderUid/senderRole; server Cloud Function also writes here safely.
+        allow create: if isSignedIn() &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['messageId', 'ticketId', 'senderUid', 'senderRole', 'text', 'messageType', 'flaggedFraud', 'createdAt']) &&
+          incoming().keys().hasOnly(['messageId', 'ticketId', 'senderUid', 'senderRole', 'text', 'attachmentUrl', 'messageType', 'flaggedFraud', 'createdAt', 'readAt']) &&
+          incoming().messageId == messageId &&
+          incoming().ticketId == ticketId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000 &&
+          incoming().messageType in ['TEXT', 'IMAGE', 'SYSTEM'] &&
+          incoming().flaggedFraud is bool &&
+          isValidTimestamp(incoming().createdAt) && (
+            (get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid &&
+              incoming().senderRole == 'CUSTOMER') ||
+            (isVerifiedTech() &&
+              get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.assignedTechUid == request.auth.uid &&
+              incoming().senderRole == 'TECHNICIAN') ||
+            ((isOps() || isSupport()) && incoming().senderRole in ['SUPPORT', 'OPERATIONS', 'ADMIN', 'SYSTEM'])
+          );
+        allow update: if isSignedIn() &&
+          (
+            get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.ownerUid == request.auth.uid ||
+            (isVerifiedTech() &&
+              get(/databases/$(database)/documents/sos_tickets/$(ticketId)).data.assignedTechUid == request.auth.uid)
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readAt']);
+        allow delete: if false;
+      }
+    }
+
+    // --- Technician Profiles & KYC Submissions (Server-reviewed only) ---
+    match /technician_profiles/{techUid} {
+      allow get: if isSignedIn() && isValidId(techUid) && (
+        isOwner(techUid) || isOps() || isReviewer() || isAuditor() || isVerifiedTech()
+      );
+      allow list: if isSignedIn() && (isOps() || isReviewer() || isAuditor());
+      allow create, update: if isOwner(techUid) &&
+        isValidId(techUid) &&
+        incoming().keys().hasAll(['uid', 'specialties', 'districts', 'availability', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'specialties', 'districts', 'availability', 'vehicleMode', 'updatedAt']) &&
+        incoming().uid == techUid &&
+        incoming().specialties is list && incoming().specialties.size() <= 15 &&
+        incoming().districts is list && incoming().districts.size() <= 20 &&
+        incoming().availability is bool &&
+        isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    match /kyc_submissions/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isReviewer() || isAdmin() || isAuditor());
+      allow list: if isSignedIn() && (isReviewer() || isAdmin() || isAuditor());
+      allow create: if isOwner(uid) &&
+        isValidId(uid) &&
+        incoming().uid == uid &&
+        incoming().status == 'UNDER_REVIEW' &&
+        incoming().keys().hasAll(['uid', 'professionalId', 'specialties', 'districts', 'status', 'submittedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'professionalId', 'specialties', 'districts', 'documentRefs', 'status', 'submittedAt']) &&
+        incoming().professionalId is string && incoming().professionalId.size() >= 3 && incoming().professionalId.size() <= 80 &&
+        incoming().specialties is list && incoming().specialties.size() <= 15 &&
+        incoming().districts is list && incoming().districts.size() <= 20 &&
+        isValidTimestamp(incoming().submittedAt);
+      allow update, delete: if false; // Approved/rejected strictly via reviewKycDocument Cloud Function
+    }
+
+    // --- Centralized Payments & Invoices (Strictly server-written) ---
+    match /payments/{paymentId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.payerUid == request.auth.uid || isFinance() || isOps() || isAuditor()
+      );
+      allow write: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.customerUid == request.auth.uid ||
+        resource.data.technicianUid == request.auth.uid ||
+        isFinance() || isOps() || isAuditor()
+      );
+      allow write: if false;
+    }
+
+    // --- Merchant Cloud Sync ---
+    match /merchants/{merchantId} {
+      allow get: if isSignedIn() && isValidId(merchantId);
+      allow list: if isSignedIn() && (isOwner(merchantId) || isAuditor() || isVerifiedTech());
+      allow write: if isAdmin() && isValidId(merchantId);
+
+      match /products/{productId} {
+        allow get, list: if isSignedIn() && isValidId(merchantId);
+        allow create, update: if (isOwner(merchantId) || isAdmin()) &&
+          isValidId(productId) &&
+          isValidMerchantProduct(incoming());
+        allow delete: if (isOwner(merchantId) || isAdmin()) && isValidId(productId);
+      }
+
+      match /orders/{orderId} {
+        allow get, list: if isSignedIn() && (
+          isOwner(merchantId) ||
+          resource.data.buyerUid == request.auth.uid ||
+          isOps() || isFinance() || isSupport()
+        );
+        allow create: if isSignedIn() &&
+          isValidId(orderId) &&
+          incoming().buyerUid == request.auth.uid &&
+          incoming().merchantId == merchantId &&
+          incoming().status == 'PENDING' &&
+          incoming().totalEgp is int && incoming().totalEgp >= 1 && incoming().totalEgp <= 1000000 &&
+          isValidTimestamp(incoming().createdAt);
+        allow update: if (isOwner(merchantId) || isOps() || isFinance()) &&
+          incoming().buyerUid == existing().buyerUid &&
+          incoming().merchantId == existing().merchantId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /invoices/{invoiceId} {
+        allow get, list: if isSignedIn() && (
+          isOwner(merchantId) ||
+          resource.data.buyerUid == request.auth.uid ||
+          isFinance() || isAdmin()
+        );
+        allow write: if false;
+      }
+    }
+
+    // --- Executive Command Center & Multi-Agent System (Server-written / RBAC-scoped) ---
+    match /org_departments/{deptId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Mutated via Cloud Functions with audit logging
+    }
+
+    match /org_staff/{staffId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Mutated via Cloud Functions (OWNER/SUPER_ADMIN/EXECUTIVE_MANAGER)
+    }
+
+    match /ai_agents/{agentId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Agent privileges & allowed tools are strictly server-controlled
+    }
+
+    match /command_orders/{orderId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Created/updated strictly via submitExecutiveCommand Cloud Function
+    }
+
+    match /workflow_tasks/{taskId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // State machine enforced via Cloud Functions
+    }
+
+    match /approval_requests/{approvalId} {
+      allow get, list: if isDeptManager() || isAuditor();
+      allow write: if false; // Decisions strictly enforced via decideApprovalRequest Cloud Function
+    }
+
+    match /device_commands/{cmdId} {
+      allow get: if isSignedIn() && (
+        existing().targetUid == request.auth.uid || isOps() || isSupport() || isAuditor()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.targetUid == request.auth.uid || isOps() || isSupport() || isAuditor()
+      );
+      allow create, delete: if false; // Issued strictly via sendDeviceCommand Cloud Function
+      // Target Android device may only acknowledge execution status (never alter command payload)
+      allow update: if isSignedIn() &&
+        existing().targetUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'executedAt', 'resultMessage']) &&
+        incoming().status in ['EXECUTED', 'FAILED'];
+    }
+
+    match /app_remote_config/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if isSignedIn() && isEmployee();
+      allow write: if false; // Changes gated by approval / Cloud Function
+    }
+
+    match /social_integrations/{platformId} {
+      allow get, list: if isDeptManager() || isAuditor();
+      allow write: if false; // OAuth tokens strictly server-side; never stored in public client docs
+    }
+
+    match /content_items/{contentId} {
+      allow get, list: if isEmployee() || isAuditor();
+      allow write: if false; // Created/approved/scheduled via Cloud Functions
+    }
+
+    match /legal_risk_cases/{caseId} {
+      allow get, list: if isAdmin() || isReviewer() || hasAnyRole(['AUDITOR', 'DEPARTMENT_MANAGER']);
+      allow write: if false; // Immutable evidence & legal tracking managed server-side
+    }
+
+    // --- System Settings (Dynamic public-to-signed-in configs, strictly server-written) ---
+    match /system_settings/{settingId} {
+      allow get: if isSignedIn() && settingId in ['global_config', 'dispatch_config', 'pricing_config', 'brand_config'];
+      allow list: if isAdmin() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Config Version History & Rollback Audit ---
+    match /config_versions/{versionId} {
+      allow get, list: if isAdmin() || isOps() || isFinance() || isContentManager() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Unified Phone Identity Uniqueness Registry (Server-only write) ---
+    match /phone_identities/{phoneKey} {
+      allow get: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin() || isAuditor());
+      allow list: if isAdmin() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Single Active SOS Lock per Customer (Server-only write) ---
+    match /active_sos_locks/{uid} {
+      allow get: if isSignedIn() && (isOwner(uid) || isOps() || isSupport() || isAuditor());
+      allow list: if isOps() || isSupport() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Central SOS Waitlist Queue (Server-only write) ---
+    match /sos_waitlist/{ticketId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid || isOps() || isSupport() || isAuditor()
+      );
+      allow write: if false;
+    }
+
+    // --- Immutable Merchant Inventory Ledger (Server-only write) ---
+    match /inventory_ledger/{ledgerId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.merchantId == request.auth.uid || isFinance() || isOps() || isAuditor()
+      );
+      allow write: if false;
+    }
+
+    // --- Strictly Isolated Sandbox Simulation Collections (Never accessible to real customers/techs/merchants) ---
+    match /sandbox_accounts/{accountId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    match /sandbox_events/{eventId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Merchant AI Catalog Uploads ---
+    function isValidMerchantUpload(data) {
+      return data.merchantId is string && data.merchantId.size() >= 1 && data.merchantId.size() <= 128 &&
+        data.rawTextContent is string && data.rawTextContent.size() >= 1 && data.rawTextContent.size() <= 50000 &&
+        data.fileType is string && data.fileType.size() >= 1 && data.fileType.size() <= 40 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    match /merchant_uploads/{uploadId} {
+      allow get: if isSignedIn() && isValidId(uploadId) &&
+        (existing().merchantId == request.auth.uid || isAdmin() || isReviewer());
+      allow list: if isSignedIn() &&
+        (resource.data.merchantId == request.auth.uid || isAdmin() || isReviewer());
+
+      allow create: if isSignedIn() &&
+        isValidId(uploadId) &&
+        incoming().merchantId == request.auth.uid &&
+        incoming().keys().hasAll(['merchantId', 'rawTextContent', 'fileType', 'createdAt']) &&
+        incoming().keys().hasOnly(['merchantId', 'rawTextContent', 'fileType', 'createdAt']) &&
+        isValidMerchantUpload(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(uploadId) &&
+        (existing().merchantId == request.auth.uid || isAdmin());
+    }
+
+    // --- Immutable Audit Logs (Server-only writes!) ---
+    match /audit_logs/{logId} {
+      allow get, list: if isAuditor();
+      allow write: if false;
+    }
+
+    // --- Public Website Contact Inquiries (Submitted via Cloud Function) ---
+    match /contact_inquiries/{inquiryId} {
+      allow get, list: if isSupport();
+      allow write: if false;
+    }
+  }
+}

@@ -411,6 +411,7 @@ data class MerchantOrderDoc(
     val qty: Long = 1L,
     val totalEgp: Long = 0L,
     val status: String = "PENDING",
+    val relatedTicketId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -454,16 +455,24 @@ data class UnifiedSosTicket(
     val location: Map<String, Any> = emptyMap(),
     val finance: Map<String, Any> = emptyMap(),
     val diagnosis: Map<String, Any> = emptyMap(),
+    val pricingSnapshot: Map<String, Any>? = null,
+    val waitlist: Map<String, Any>? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val statusEnum: SosStatus
         get() = SosStatus.fromRaw(status)
 
-    /** Converts a unified sos_tickets doc into the UI display model without exposing secret OTP. */
-    fun toDisplaySosRequest(): SosRequest {
-        val depositAmt = (finance["depositAmount"] as? Number)?.toLong() ?: 150L
+    /** Converts a unified sos_tickets doc into the UI display model without exposing secret OTP to non-owners. */
+    fun toDisplaySosRequest(ownerArrivalOtp: String? = null): SosRequest {
+        val depositAmt = (finance["depositAmount"] as? Number)?.toLong()
+            ?: (pricingSnapshot?.get("baseDispatchFeeEgp") as? Number)?.toLong()
+            ?: 150L
         val depositStatus = finance["depositStatus"] as? String ?: "LOCKED"
+        val resolvedStatus = SosStatus.fromRaw(status)
+        val waitlistMsg = if (resolvedStatus == SosStatus.WAITING) {
+            waitlist?.get("busyMessageAr") as? String
+        } else null
         return SosRequest(
             id = ticketId.ifBlank { id },
             vehicleLabel = vehicle["brandModel"] as? String ?: "سيارة خاصة",
@@ -472,11 +481,13 @@ data class UnifiedSosTicket(
             faultCategory = diagnosis["category"] as? String ?: "عطل عام",
             descriptionText = diagnosis["aiSummary"] as? String ?: "",
             aiDiagnosis = diagnosis["aiSummary"] as? String,
-            arrivalOtp = "••••", // Never stored on public sos_tickets document
+            aiSafetyTip = waitlistMsg,
+            arrivalOtp = ownerArrivalOtp?.takeIf { it.length == 4 } ?: "••••",
             status = status,
             assignedTechName = assignedTechUid?.let { "فني معين (#${it.takeLast(4)})" },
             dispatchFeeEgp = depositAmt,
             escrowHeld = depositStatus == "LOCKED",
+            warrantyActive = resolvedStatus == SosStatus.COMPLETED,
             latitude = (location["lat"] as? Number)?.toDouble(),
             longitude = (location["lng"] as? Number)?.toDouble(),
             createdAt = createdAt,

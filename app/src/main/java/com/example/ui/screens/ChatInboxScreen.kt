@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,7 +80,8 @@ fun ChatInboxScreen(
     edition: AppEdition,
     sosRequests: List<SosRequest>,
     chatMessages: List<ChatMessage>,
-    onSendChat: (requestId: String, senderRole: String, text: String) -> Unit
+    onSendChat: (requestId: String, senderRole: String, text: String) -> Unit,
+    onOpenThread: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val privacyStore = remember(context) { VehiclePrivacyStore(context) }
@@ -87,6 +89,10 @@ fun ChatInboxScreen(
 
     var openTicketId by remember { mutableStateOf<String?>(null) }
     var filterUnreadOnly by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openTicketId) {
+        openTicketId?.let { onOpenThread?.invoke(it) }
+    }
 
     val openTicket = sosRequests.firstOrNull { it.id == openTicketId }
 
@@ -139,7 +145,12 @@ fun ChatInboxScreen(
         chatMessages.groupBy { it.requestId }
     }
     val activeTickets = sosRequests.filter {
-        it.statusEnum == SosStatus.ASSIGNED || it.statusEnum == SosStatus.ARRIVED || it.statusEnum == SosStatus.SEARCHING
+        it.statusEnum == SosStatus.ASSIGNED ||
+            it.statusEnum == SosStatus.ACCEPTED ||
+            it.statusEnum == SosStatus.ARRIVED ||
+            it.statusEnum == SosStatus.IN_PROGRESS ||
+            it.statusEnum == SosStatus.SEARCHING ||
+            it.statusEnum == SosStatus.WAITING
     }
     val closedTickets = sosRequests.filter {
         it.statusEnum == SosStatus.COMPLETED || it.statusEnum == SosStatus.CANCELLED

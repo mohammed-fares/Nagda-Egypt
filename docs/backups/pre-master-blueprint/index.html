@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>نجدة مصر | Nagda Egypt — منصة إنقاذ السيارات وقطع الغيار الذكية</title>
+  <meta name="description" content="نجدة مصر: منظومة متكاملة لإنقاذ السيارات على الطريق، ربط العملاء بالفنيين المعتمدين ومتاجر قطع الغيار في مصر مع تشخيص ذكي وعربون محمي." />
+  <meta property="og:title" content="نجدة مصر | Nagda Egypt" />
+  <meta property="og:description" content="استغاثة سريعة عبر GPS، فنيون موثّقون، وتجّار قطع غيار في منصة واحدة." />
+  <meta property="og:type" content="website" />
+  <link rel="preload" href="./fonts/cairo-variable.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#home">
+        <span class="brand-mark">ن</span>
+        <span data-ar="نجدة مصر" data-en="Nagda Egypt">نجدة مصر</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#services" data-ar="الخدمات" data-en="Services">الخدمات</a>
+        <a href="#how" data-ar="كيف يعمل" data-en="How it Works">كيف يعمل</a>
+        <a href="#join" data-ar="انضم إلينا" data-en="Join Us">انضم إلينا</a>
+        <a href="#faq" data-ar="الأسئلة الشائعة" data-en="FAQ">الأسئلة الشائعة</a>
+        <a href="#contact" data-ar="تواصل معنا" data-en="Contact">تواصل معنا</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="lang-btn" class="btn-outline" type="button">EN</button>
+        <a class="btn-gold" href="#download" data-ar="تحميل التطبيق" data-en="Get App">تحميل التطبيق</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="home">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="pill" data-ar="طوارئ الطريق وقطع الغيار • مصر" data-en="Roadside Rescue & Auto Parts • Egypt">طوارئ الطريق وقطع الغيار • مصر</span>
+          <h1 data-ar="سيارتك تعطّلت؟ نجدة مصر تصلك في دقائق بأمان وشفافية" data-en="Car broke down? Nagda Egypt reaches you safely in minutes">
+            سيارتك تعطّلت؟ نجدة مصر تصلك في دقائق بأمان وشفافية
+          </h1>
+          <p data-ar="نربط أصحاب السيارات بأقرب فني موثّق وتاجر قطع غيار مع عربون محمي، رمز تحقق OTP معزول، وفواتير واضحة." data-en="Connecting drivers with verified technicians and auto parts merchants with protected escrow, isolated arrival OTP, and transparent invoicing.">
+            نربط أصحاب السيارات بأقرب فني موثّق وتاجر قطع غيار مع عربون محمي، رمز تحقق OTP معزول، وفواتير واضحة.
+          </p>
+          <div class="cta-row">
+            <a class="btn-gold" href="#download" data-ar="اطلب المساعدة الآن" data-en="Request Help">اطلب المساعدة الآن</a>
+            <a class="btn-dark-outline" href="#join" data-ar="انضم كفني أو تاجر" data-en="Join as Tech / Merchant">انضم كفني أو تاجر</a>
+          </div>
+        </div>
+        <div class="hero-card">
+          <h3 data-ar="مزايا الأمان في نجدة مصر" data-en="Core Safety Safeguards">مزايا الأمان في نجدة مصر</h3>
+          <ul>
+            <li data-ar="عزل رمز الوصول OTP داخل الخادم (لا يظهر للفني)" data-en="Arrival OTP isolated server-side (never exposed to techs)">عزل رمز الوصول OTP داخل الخادم (لا يظهر للفني)</li>
+            <li data-ar="محفظة ودفتر أستاذ غير قابل للتعديل من الهاتف" data-en="Immutable server-only wallet ledger">محفظة ودفتر أستاذ غير قابل للتعديل من الهاتف</li>
+            <li data-ar="فلترة آلية للشات لمنع الاحتيال والروابط" data-en="Automated anti-fraud chat masking">فلترة آلية للشات لمنع الاحتيال والروابط</li>
+            <li data-ar="مراجعة مستندات KYC عبر لوحة تحكم محمية بـ RBAC" data-en="RBAC-protected KYC verification workflow">مراجعة مستندات KYC عبر لوحة تحكم محمية بـ RBAC</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="services" class="section">
+      <div class="container">
+        <h2 data-ar="الخدمات الرئيسية" data-en="Core Services">الخدمات الرئيسية</h2>
+        <div class="cards">
+          <article class="card">
+            <h3 data-ar="إنقاذ الطريق (SOS)" data-en="Roadside SOS">إنقاذ الطريق (SOS)</h3>
+            <p data-ar="تحديد الموقع عبر GPS وتشخيص مبدئي ذكي وتوجيه أقرب فني أو ونش إنقاذ." data-en="GPS location capture, smart preliminary diagnosis, and nearest technician dispatch.">تحديد الموقع عبر GPS وتشخيص مبدئي ذكي وتوجيه أقرب فني أو ونش إنقاذ.</p>
+          </article>
+          <article class="card">
+            <h3 data-ar="فنيون معتمدون" data-en="Verified Technicians">فنيون معتمدون</h3>
+            <p data-ar="فنيو كهرباء وميكانيكا وبطاريات وكاوتش بمستندات موثّقة وتقييمات مزدوجة." data-en="Verified electrical, mechanical, battery, and tire specialists with mutual ratings.">فنيو كهرباء وميكانيكا وبطاريات وكاوتش بمستندات موثّقة وتقييمات مزدوجة.</p>
+          </article>
+          <article class="card">
+            <h3 data-ar="سوق قطع الغيار (POS)" data-en="Auto Parts Marketplace">سوق قطع الغيار (POS)</h3>
+            <p data-ar="ربط الفنيين بمحلات قطع الغيار لإرسال عروض الأسعار والفواتير مباشرة." data-en="Connects mechanics with spare parts merchants for instant quotes and VAT invoices.">ربط الفنيين بمحلات قطع الغيار لإرسال عروض الأسعار والفواتير مباشرة.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" class="section alt">
+      <div class="container">
+        <h2 data-ar="كيف تعمل المنظومة؟" data-en="How It Works">كيف تعمل المنظومة؟</h2>
+        <div class="steps">
+          <div class="step"><span>1</span><h4 data-ar="أطلق طلب استغاثة" data-en="Trigger SOS">أطلق طلب استغاثة</h4><p data-ar="سجّل سيارتك واختر العطل أو أرفق صورة/صوت." data-en="Select your vehicle and describe the fault.">سجّل سيارتك واختر العطل أو أرفق صورة/صوت.</p></div>
+          <div class="step"><span>2</span><h4 data-ar="تعيين فني موثّق" data-en="Verified Dispatch">تعيين فني موثّق</h4><p data-ar="تتابع حالة الطلب من NEW حتى ARRIVED." data-en="Track live lifecycle from NEW to ARRIVED.">تتابع حالة الطلب من NEW حتى ARRIVED.</p></div>
+          <div class="step"><span>3</span><h4 data-ar="التحقق والإصلاح" data-en="OTP & Repair">التحقق والإصلاح</h4><p data-ar="لا يُحرّر العربون إلا بعد التحقق من رمز الوصول على الخادم." data-en="Deposit releases only after server OTP verification.">لا يُحرّر العربون إلا بعد التحقق من رمز الوصول على الخادم.</p></div>
+          <div class="step"><span>4</span><h4 data-ar="التقييم والضمان" data-en="Rating & Warranty">التقييم والضمان</h4><p data-ar="تقييم متبادل وفاتورة موثّقة لحفظ الحقوق." data-en="Mutual ratings and documented invoice protection.">تقييم متبادل وفاتورة موثّقة لحفظ الحقوق.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="join" class="section">
+      <div class="container two-col">
+        <div class="card">
+          <h3 data-ar="انضم كفني معتمد" data-en="Join as a Technician">انضم كفني معتمد</h3>
+          <p data-ar="استقبل بلاغات الأعطال القريبة منك، أدر مهاراتك وأسعارك، واحفظ أرباحك داخل محفظة شفافة." data-en="Receive nearby rescue jobs, showcase your specialties, and track earnings in a transparent wallet.">استقبل بلاغات الأعطال القريبة منك، أدر مهاراتك وأسعارك، واحفظ أرباحك داخل محفظة شفافة.</p>
+          <a class="btn-outline-dark" href="#contact" data-ar="سجّل اهتمامك" data-en="Register Interest">سجّل اهتمامك</a>
+        </div>
+        <div class="card">
+          <h3 data-ar="انضم كتاجر قطع غيار" data-en="Join as a Parts Merchant">انضم كتاجر قطع غيار</h3>
+          <p data-ar="اربط متجرك بالورش والفنيين، أدر مخزونك بنقطة بيع ذكية، وأصدر فواتير منظّمة." data-en="Connect your store to workshops, manage inventory via POS, and issue structured invoices.">اربط متجرك بالورش والفنيين، أدر مخزونك بنقطة بيع ذكية، وأصدر فواتير منظّمة.</p>
+          <a class="btn-outline-dark" href="#contact" data-ar="سجّل متجرك" data-en="Register Store">سجّل متجرك</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="section alt">
+      <div class="container center">
+        <h2 data-ar="تحميل تطبيق نجدة مصر" data-en="Download Nagda Egypt">تحميل تطبيق نجدة مصر</h2>
+        <p data-ar="رابط متجر Google Play قيد التجهيز بعد اعتماد مفتاح التوقيع الإنتاجي (Upload Keystore) واجتياز اختبارات الأجهزة." data-en="Google Play listing is pending production upload keystore signing and physical device QA.">
+          رابط متجر Google Play قيد التجهيز بعد اعتماد مفتاح التوقيع الإنتاجي (Upload Keystore) واجتياز اختبارات الأجهزة.
+        </p>
+        <div class="cta-row center-row">
+          <span class="store-badge" data-ar="Google Play — قريباً" data-en="Google Play — Coming Soon">Google Play — قريباً</span>
+          <a class="btn-outline-dark" href="https://admin.nagda-egypt.com" data-ar="دخول الإدارة (admin.nagda-egypt.com)" data-en="Admin Portal (admin.nagda-egypt.com)">دخول الإدارة (admin.nagda-egypt.com)</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <div class="container">
+        <h2 data-ar="الأسئلة الشائعة" data-en="Frequently Asked Questions">الأسئلة الشائعة</h2>
+        <details><summary data-ar="هل يتم إرسال رمز الوصول OTP عبر الإشعارات؟" data-en="Is the arrival OTP ever sent inside push notifications?">هل يتم إرسال رمز الوصول OTP عبر الإشعارات؟</summary><p data-ar="لا. يتم عزل رمز الوصول في مسار سري خاص بالعميل والإدارة فقط، ولا يُضمّن أبداً داخل الإشعارات أو شاشة الفني." data-en="No. Arrival OTP is isolated in a private subcollection readable only by the customer and authorized ops/admin.">لا. يتم عزل رمز الوصول في مسار سري خاص بالعميل والإدارة فقط، ولا يُضمّن أبداً داخل الإشعارات أو شاشة الفني.</p></details>
+        <details><summary data-ar="كيف تتم عمليات السحب والدفع؟" data-en="How do payouts and withdrawals work?">كيف تتم عمليات السحب والدفع؟</summary><p data-ar="تُسجّل طلبات السحب على الخادم بحالة انتظار مزوّد الدفع حتى ربط بوابة الصرف الحية (Paymob / InstaPay)." data-en="Withdrawal requests are recorded server-side as PENDING_PAYOUT_PROVIDER until a live payout webhook is connected.">تُسجّل طلبات السحب على الخادم بحالة انتظار مزوّد الدفع حتى ربط بوابة الصرف الحية (Paymob / InstaPay).</p></details>
+      </div>
+    </section>
+
+    <section id="contact" class="section alt">
+      <div class="container narrow">
+        <h2 data-ar="تواصل معنا" data-en="Contact Us">تواصل معنا</h2>
+        <form id="contact-form" class="card form">
+          <input id="c-name" type="text" required placeholder="الاسم الكامل / Full Name" />
+          <input id="c-email" type="email" required placeholder="البريد الإلكتروني / Email" />
+          <input id="c-phone" type="tel" placeholder="رقم الهاتف (اختياري) / Phone" />
+          <select id="c-topic">
+            <option value="GENERAL">استفسار عام / General</option>
+            <option value="TECHNICIAN">انضمام فني / Join as Technician</option>
+            <option value="MERCHANT">انضمام تاجر / Join as Merchant</option>
+            <option value="SUPPORT">دعم فني / Support</option>
+          </select>
+          <textarea id="c-message" rows="4" required placeholder="رسالتك (10 أحرف على الأقل) / Your message"></textarea>
+          <button type="submit" class="btn-gold" data-ar="إرسال الرسالة" data-en="Send Message">إرسال الرسالة</button>
+          <p id="form-status" class="form-status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span data-ar="© 2026 نجدة مصر — جميع الحقوق محفوظة" data-en="© 2026 Nagda Egypt — All rights reserved">© 2026 نجدة مصر — جميع الحقوق محفوظة</span>
+      <div class="footer-links">
+        <a href="#privacy" id="privacy-link" data-ar="سياسة الخصوصية" data-en="Privacy Policy">سياسة الخصوصية</a>
+        <a href="#terms" id="terms-link" data-ar="الشروط والأحكام" data-en="Terms & Conditions">الشروط والأحكام</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>

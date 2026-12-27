@@ -98,7 +98,9 @@ data class RegisteredMerchantListing(
     val compatibleCars: String,
     val condition: String,
     val priceEgp: Int,
-    val stockQty: Int
+    val stockQty: Int,
+    val merchantId: String? = null,
+    val productId: String? = null
 )
 
 /**
@@ -112,7 +114,9 @@ fun SparePartsLookupScreen(
     ticket: SosRequest,
     onBack: () -> Unit,
     onSendToScooter: (merchantName: String, partName: String) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    cloudListings: List<RegisteredMerchantListing> = emptyList(),
+    onCreateAtomicOrder: ((merchantId: String, productId: String, qty: Int, relatedTicketId: String?, onResult: (Result<String>) -> Unit) -> Unit)? = null
 ) {
     BackHandler { onBack() }
 
@@ -157,8 +161,8 @@ fun SparePartsLookupScreen(
     }
     var requestedIds by remember { mutableStateOf(setOf<String>()) }
 
-    // Combine real active merchant store inventory + registered network partner stores
-    val allListings = remember(catalogItems, merchantProfile) {
+    // Combine cloud-synced listings (if present), active merchant store inventory, and registered partner stores
+    val allListings = remember(cloudListings, catalogItems, merchantProfile) {
         val activeStoreName = merchantProfile.storeName.ifBlank { "مركز النيل لقطع الغيار" }
         val activeOwnerName = merchantProfile.fullName.ifBlank { "التاجر المعتمد" }
         val fromActiveStore = catalogItems.filter { it.stockQty > 0 }.map { item ->
@@ -240,7 +244,11 @@ fun SparePartsLookupScreen(
                 stockQty = 6
             )
         )
-        fromActiveStore + partnerListings
+        if (cloudListings.isNotEmpty()) {
+            (cloudListings + fromActiveStore).distinctBy { it.id }
+        } else {
+            fromActiveStore + partnerListings
+        }
     }
 
     val filteredListings = remember(allListings, searchQuery) {
@@ -521,8 +529,18 @@ fun SparePartsLookupScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            requestedIds = requestedIds + listing.id
-                                            onNotify("تم إرسال طلب تجهيز «${listing.partName}» وإصدار الفاتورة إلى ${listing.storeName} ✓")
+                                            val mId = listing.merchantId
+                                            val pId = listing.productId
+                                            if (onCreateAtomicOrder != null && !mId.isNullOrBlank() && !pId.isNullOrBlank()) {
+                                                onCreateAtomicOrder(mId, pId, 1, ticket.id) { res ->
+                                                    res.onSuccess {
+                                                        requestedIds = requestedIds + listing.id
+                                                    }
+                                                }
+                                            } else {
+                                                requestedIds = requestedIds + listing.id
+                                                onNotify("تم تسجيل طلب معاينة محلية لـ «${listing.partName}» لدى ${listing.storeName} (بدون خصم سحابي).")
+                                            }
                                         },
                                         enabled = !isRequested,
                                         colors = ButtonDefaults.buttonColors(

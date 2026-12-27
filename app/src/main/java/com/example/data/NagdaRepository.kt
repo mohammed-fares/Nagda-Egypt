@@ -33,6 +33,9 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     private val auth = Firebase.auth
     val functionsClient = NagdaFunctionsClient()
 
+    override val isCloudBacked: Boolean get() = true
+    override val currentAuthUid: String? get() = auth.currentUser?.uid
+
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("يجب تسجيل الدخول أولاً.")
@@ -668,7 +671,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     // 2c. مزامنة منتجات التاجر السحابية (merchants/{uid}/products/{productId})
-    suspend fun syncMerchantProduct(item: MerchantCatalogItem): Result<Unit> {
+    override suspend fun syncMerchantProduct(item: MerchantCatalogItem): Result<Unit> {
         var docPath = "merchants/${auth.currentUser?.uid ?: "unauthenticated"}/products/${item.id}"
         return try {
             val uid = requireUserId()
@@ -696,7 +699,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         }
     }
 
-    fun observeMerchantProducts(merchantId: String): Flow<List<MerchantProductDoc>> = flow {
+    override fun observeMerchantProducts(merchantId: String): Flow<List<MerchantProductDoc>> = flow {
         val uid = requireUserId()
         val safeMerchant = merchantId.ifBlank { uid }
         val path = "merchants/$safeMerchant/products"
@@ -708,7 +711,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         )
     }
 
-    fun observeMerchantOrders(merchantId: String): Flow<List<MerchantOrderDoc>> = flow {
+    override fun observeMerchantOrders(merchantId: String): Flow<List<MerchantOrderDoc>> = flow {
         val uid = requireUserId()
         val safeMerchant = merchantId.ifBlank { uid }
         val path = "merchants/$safeMerchant/orders"
@@ -719,6 +722,35 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
                 .map { snap -> snap.toObjects(MerchantOrderDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .logFirestoreErrors(OperationType.LIST, path, uid)
         )
+    }
+
+    override suspend fun updateMerchantOrderStatus(
+        merchantId: String,
+        orderId: String,
+        nextStatus: String
+    ): Result<Unit> {
+        val allowed = setOf("PENDING", "ACCEPTED", "PREPARING", "READY", "DISPATCHED", "COMPLETED", "UNAVAILABLE", "CANCELLED")
+        val safeStatus = nextStatus.uppercase().takeIf { it in allowed }
+            ?: return Result.failure(IllegalArgumentException("حالة طلب غير صالحة."))
+        var docPath = "merchants/$merchantId/orders/$orderId"
+        return try {
+            val uid = requireUserId()
+            val safeMerchant = merchantId.ifBlank { uid }
+            val docRef = db.collection("merchants").document(safeMerchant).collection("orders").document(orderId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to safeStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
     // 3. الاستماع اللحظي للإعدادات الديناميكية من لوحة التحكم
@@ -736,7 +768,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     // 4. تأكيد وصول الفني عبر مسح QR أو إدخال OTP -> عبر دالة الخادم verifyArrivalAndReleaseDeposit
-    suspend fun verifyArrivalAndReleaseDeposit(
+    override suspend fun verifyArrivalAndReleaseDeposit(
         ticketId: String,
         enteredOtp: String
     ): Result<Boolean> {
@@ -846,7 +878,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
      * ملاحظة معمارية: تبقى دالة observeSosRequests على users/{uid}/sosRequests مؤقتاً للتوافق
      * مع الشاشات السابقة أثناء الترحيل التدريجي نحو sos_tickets.
      */
-    fun observeUnifiedSosTickets(): Flow<List<UnifiedSosTicket>> = flow {
+    override fun observeUnifiedSosTickets(): Flow<List<UnifiedSosTicket>> = flow {
         val uid = requireUserId()
         val path = "sos_tickets"
         emitAll(
@@ -862,12 +894,12 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     /** 10. الاستماع للبلاغات المفتوحة للفني الموثّق (تُحكم بقواعد Firestore عبر claim verified=true). */
-    fun observeAvailableSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = flow {
+    override fun observeAvailableSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = flow {
         val uid = requireUserId()
         val path = "sos_tickets"
         emitAll(
             db.collection(path)
-                .whereIn("status", listOf("NEW", "SEARCHING", "SEARCHING_TECH"))
+                .whereIn("status", listOf("NEW", "SEARCHING", "SEARCHING_TECH", "WAITING"))
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(30)
                 .snapshots()
@@ -879,7 +911,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     /** 11. الاستماع للبلاغات المسندة للفني الحالي. */
-    fun observeAssignedSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = flow {
+    override fun observeAssignedSosTicketsForTech(): Flow<List<UnifiedSosTicket>> = flow {
         val uid = requireUserId()
         val path = "sos_tickets"
         emitAll(
@@ -895,8 +927,40 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         )
     }
 
+    /** 11b. الاستماع لجميع البلاغات الموحدة لموظفي العمليات والإدارة فقط (محكوم بـ firestore.rules). */
+    override fun observeAllSosTicketsForOps(): Flow<List<UnifiedSosTicket>> = flow {
+        val uid = requireUserId()
+        val path = "sos_tickets"
+        emitAll(
+            db.collection(path)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(50)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UnifiedSosTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    /** 11c. الاستماع لرمز الوصول السري للعميل المالك فقط أو الإدارة (secrets/arrival). */
+    override fun observeArrivalSecretOtp(ticketId: String): Flow<String?> = flow {
+        val uid = requireUserId()
+        if (ticketId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val path = "sos_tickets/$ticketId/secrets/arrival"
+        emitAll(
+            db.document(path)
+                .snapshots()
+                .map { snap -> snap.getString("arrivalOtp") }
+                .logFirestoreErrors(OperationType.GET, path, uid)
+        )
+    }
+
     /** 12. الاستماع للمحادثة المشتركة الخاصة بالبلاغ (sos_tickets/{ticketId}/messages). */
-    fun observeTicketMessages(ticketId: String): Flow<List<SharedTicketMessage>> = flow {
+    override fun observeTicketMessages(ticketId: String): Flow<List<SharedTicketMessage>> = flow {
         val uid = requireUserId()
         if (ticketId.isBlank()) {
             emit(emptyList())
@@ -915,7 +979,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     /** 13. الاستماع لفواتير العميل الصادرة من الخادم (invoices). */
-    fun observeMyInvoices(): Flow<List<InvoiceDoc>> = flow {
+    override fun observeMyInvoices(): Flow<List<InvoiceDoc>> = flow {
         val uid = requireUserId()
         val path = "invoices"
         emitAll(
@@ -930,7 +994,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         )
     }
 
-    suspend fun callCreateUnifiedSosTicket(
+    override suspend fun callCreateUnifiedSosTicket(
         customerName: String,
         customerPhone: String,
         brandModel: String,
@@ -939,7 +1003,8 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         lng: Double,
         address: String,
         category: String,
-        aiSummary: String
+        aiSummary: String,
+        idempotencyKey: String?
     ): Result<String> = functionsClient.createSosTicket(
         customerName = customerName,
         customerPhone = customerPhone,
@@ -949,22 +1014,37 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         lng = lng,
         address = address,
         category = category,
-        aiSummary = aiSummary
+        aiSummary = aiSummary,
+        idempotencyKey = idempotencyKey
     )
 
-    suspend fun callTransitionUnifiedTicket(
+    override suspend fun callTransitionUnifiedTicket(
         ticketId: String,
         nextStatus: SosStatus,
-        note: String = ""
+        note: String
     ): Result<Unit> = functionsClient.transitionSosTicket(ticketId, nextStatus, note)
 
-    suspend fun callSendUnifiedTicketMessage(
+    override suspend fun callSendUnifiedTicketMessage(
         ticketId: String,
         rawText: String
     ): Result<Boolean> {
         val filtered = AntiFraudUtils.filterChatMessage(rawText)
         return functionsClient.sendTicketMessage(ticketId, filtered.sanitized)
     }
+
+    override suspend fun callIssueInvoice(
+        ticketId: String,
+        repairAmountEgp: Int,
+        partsAmountEgp: Int,
+        note: String
+    ): Result<String> = functionsClient.issueInvoice(ticketId, repairAmountEgp, partsAmountEgp, note)
+
+    override suspend fun callSubmitKycSubmission(
+        displayName: String,
+        professionalId: String,
+        specialties: List<String>,
+        districts: List<String>
+    ): Result<String> = functionsClient.submitKycSubmission(displayName, professionalId, specialties, districts)
 
     /** 14. الاستماع لإعدادات مدد الانتظار ورسالة عدم التوافر من لوحة التحكم. */
     fun observeDispatchConfig(): Flow<DispatchConfigDoc> = flow {
@@ -1005,20 +1085,20 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     suspend fun callReservePhoneIdentity(rawPhone: String, accountRole: String = "CUSTOMER"): Result<String> =
         functionsClient.reservePhoneIdentity(rawPhone, accountRole)
 
-    suspend fun callUpdateTechnicianAvailability(
+    override suspend fun callUpdateTechnicianAvailability(
         availabilityState: String,
-        districts: List<String> = emptyList(),
-        specialties: List<String> = emptyList(),
-        vehicleMode: String = ""
+        districts: List<String>,
+        specialties: List<String>,
+        vehicleMode: String
     ): Result<String> =
         functionsClient.updateTechnicianAvailability(availabilityState, districts, specialties, vehicleMode)
 
-    suspend fun callCreateMerchantOrderAtomic(
+    override suspend fun callCreateMerchantOrderAtomic(
         merchantId: String,
         productId: String,
         qty: Int,
-        relatedTicketId: String? = null,
-        idempotencyKey: String? = null
+        relatedTicketId: String?,
+        idempotencyKey: String?
     ): Result<String> =
         functionsClient.createMerchantOrderAtomic(merchantId, productId, qty, relatedTicketId, idempotencyKey)
 
