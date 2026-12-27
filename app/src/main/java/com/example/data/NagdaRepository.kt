@@ -42,10 +42,12 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             val user = auth.currentUser ?: return null
             val token = user.getIdToken(false).await()
             val claims = token.claims
-            if (claims["admin"] == true || claims["role"] == "ADMIN") {
-                "ADMIN"
-            } else {
-                claims["role"] as? String
+            val role = claims["role"] as? String
+            when {
+                role == "SUPER_ADMIN" -> "SUPER_ADMIN"
+                claims["admin"] == true || role == "ADMIN" -> "ADMIN"
+                role in setOf("SUPPORT", "OPERATIONS", "FINANCE", "REVIEWER", "TECHNICIAN", "MERCHANT", "CUSTOMER") -> role
+                else -> null
             }
         } catch (e: CancellationException) {
             throw e
@@ -55,7 +57,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
     }
 
     suspend fun isCurrentUserVerifiedAdmin(): Boolean =
-        fetchVerifiedRoleClaim() == "ADMIN"
+        fetchVerifiedRoleClaim() in setOf("ADMIN", "SUPER_ADMIN")
 
     private fun <T> Flow<T>.logFirestoreErrors(op: OperationType, path: String, uid: String): Flow<T> =
         catch { error ->
@@ -536,7 +538,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
 
     // --- Shared Real-Time Collections (Blueprint & Web Dashboard Sync) ---
 
-    // 1. الإطلاق الفوري لزر الإنذار (SOS) فور اكتمال الـ 3 ثوانٍ -> يظهر لحظياً في لوحة التحكم
+    // 1. الإطلاق الفوري لزر الإنذار (SOS) مع عزل رمز OTP داخل secrets/arrival لحمايته من التسرب للفنيين
     suspend fun triggerImmediateSosAlarm(
         customerUid: String,
         customerName: String,
@@ -550,15 +552,16 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         var docPath = "sos_tickets"
         return try {
             val uid = requireUserId()
-            val safeOwnerUid = customerUid.ifBlank { uid }
+            val safeOwnerUid = uid // Enforce authenticated caller as ownerUid
             val docRef = db.collection("sos_tickets").document()
+            val secretRef = docRef.collection("secrets").document("arrival")
             docPath = docRef.path
             val otp = AntiFraudUtils.generateArrivalOtp()
 
             val payload = hashMapOf<String, Any>(
                 "ticketId" to docRef.id,
                 "ownerUid" to safeOwnerUid,
-                "status" to "EMERGENCY_TRIGGERED",
+                "status" to SosStatus.NEW.name,
                 "customer" to mapOf(
                     "uid" to safeOwnerUid,
                     "name" to customerName.trim().ifBlank { "عميل نجدة مصر" }.take(80),
@@ -575,13 +578,20 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
                 ),
                 "finance" to mapOf(
                     "depositAmount" to 150L,
-                    "depositStatus" to "LOCKED",
-                    "arrivalOtp" to otp
+                    "depositStatus" to "LOCKED"
                 ),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            val secretPayload = hashMapOf<String, Any>(
+                "ownerUid" to safeOwnerUid,
+                "arrivalOtp" to otp,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            val batch = db.batch()
+            batch.set(docRef, payload)
+            batch.set(secretRef, secretPayload)
+            batch.commit().await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -607,7 +617,7 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             docPath = docRef.path
             docRef.update(
                 mapOf(
-                    "status" to "SEARCHING_TECH",
+                    "status" to SosStatus.SEARCHING.name,
                     "diagnosis" to mapOf(
                         "category" to category.trim().take(60),
                         "quickTags" to quickTags.take(15).map { it.take(40) },
@@ -625,6 +635,89 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
+    }
+
+    // 2b. الاستماع للإشعارات السحابية للمستخدم الحالي
+    fun observeNotifications(): Flow<List<NotificationRecord>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/notifications"
+        emitAll(
+            db.collection("users").document(uid).collection("notifications")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap -> snap.toObjects(NotificationRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    suspend fun markNotificationRead(notifId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/notifications/$notifId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("notifications").document(notifId)
+            docPath = docRef.path
+            docRef.update(mapOf("read" to true, "readAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 2c. مزامنة منتجات التاجر السحابية (merchants/{uid}/products/{productId})
+    suspend fun syncMerchantProduct(item: MerchantCatalogItem): Result<Unit> {
+        var docPath = "merchants/${auth.currentUser?.uid ?: "unauthenticated"}/products/${item.id}"
+        return try {
+            val uid = requireUserId()
+            val safeId = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(100)
+            val docRef = db.collection("merchants").document(uid).collection("products").document(safeId)
+            docPath = docRef.path
+            docRef.set(
+                mapOf(
+                    "name" to item.name.trim().take(120),
+                    "category" to item.category.trim().take(60),
+                    "oemCode" to item.oemCode.trim().take(60),
+                    "compatibleCars" to item.compatibleCars.trim().take(200),
+                    "condition" to item.condition.trim().take(40),
+                    "priceEgp" to item.priceEgp.toLong().coerceIn(1L, 1_000_000L),
+                    "stockQty" to item.stockQty.toLong().coerceIn(0L, 100_000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeMerchantProducts(merchantId: String): Flow<List<MerchantProductDoc>> = flow {
+        val uid = requireUserId()
+        val safeMerchant = merchantId.ifBlank { uid }
+        val path = "merchants/$safeMerchant/products"
+        emitAll(
+            db.collection("merchants").document(safeMerchant).collection("products")
+                .snapshots()
+                .map { snap -> snap.toObjects(MerchantProductDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeMerchantOrders(merchantId: String): Flow<List<MerchantOrderDoc>> = flow {
+        val uid = requireUserId()
+        val safeMerchant = merchantId.ifBlank { uid }
+        val path = "merchants/$safeMerchant/orders"
+        emitAll(
+            db.collection("merchants").document(safeMerchant).collection("orders")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap -> snap.toObjects(MerchantOrderDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .logFirestoreErrors(OperationType.LIST, path, uid)
+        )
     }
 
     // 3. الاستماع اللحظي للإعدادات الديناميكية من لوحة التحكم

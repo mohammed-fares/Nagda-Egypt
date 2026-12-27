@@ -1,0 +1,235 @@
+package com.example.core
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
+
+/**
+ * Firebase Cloud Messaging service for Nagda Egypt.
+ * - Keeps push notification content safe: never includes OTPs, sensitive PII, or financial secrets.
+ * - Respects Android 13+ POST_NOTIFICATIONS runtime permission.
+ * - Syncs device tokens into users/{uid}/devices/{deviceId} only when signed in.
+ */
+class NagdaMessagingService : FirebaseMessagingService() {
+
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        CoroutineScope(Dispatchers.IO).launch {
+            syncTokenToFirestore(applicationContext, token)
+        }
+    }
+
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        super.onMessageReceived(remoteMessage)
+        ensureChannels(applicationContext)
+
+        val data = remoteMessage.data
+        val rawCategory = data["category"].orEmpty().uppercase()
+        val channelId = when (rawCategory) {
+            "SOS", "URGENT" -> CHANNEL_SOS_URGENT
+            "ORDER", "PARTS" -> CHANNEL_ORDERS
+            "WALLET", "FINANCE" -> CHANNEL_WALLET
+            "CHAT", "SUPPORT" -> CHANNEL_CHAT
+            else -> CHANNEL_ORDERS
+        }
+
+        // Security safeguard: sanitize notification text and strip any accidental 4-6 digit OTP patterns
+        val title = sanitizePushText(
+            remoteMessage.notification?.title ?: data["title"] ?: getString(R.string.app_name)
+        )
+        val body = sanitizePushText(
+            remoteMessage.notification?.body ?: data["body"] ?: "لديك تحديث جديد في نجدة مصر"
+        )
+
+        showNotification(
+            context = applicationContext,
+            channelId = channelId,
+            title = title,
+            body = body,
+            notificationId = (data["eventId"] ?: System.currentTimeMillis().toString()).hashCode(),
+            ticketId = data["ticketId"]
+        )
+    }
+
+    companion object {
+        const val CHANNEL_SOS_URGENT = "nagda_sos_urgent"
+        const val CHANNEL_ORDERS = "nagda_orders"
+        const val CHANNEL_WALLET = "nagda_wallet"
+        const val CHANNEL_CHAT = "nagda_chat"
+
+        private val OTP_PATTERN = Regex("\\b\\d{4,6}\\b")
+
+        fun ensureChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val channels = listOf(
+                NotificationChannel(
+                    CHANNEL_SOS_URGENT,
+                    "بلاغات الطوارئ والاستغاثة (SOS)",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "تنبيهات فورية لطلبات الاستغاثة ووصول الفنيين"
+                    enableVibration(true)
+                },
+                NotificationChannel(
+                    CHANNEL_ORDERS,
+                    "الطلبات وقطع الغيار",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "تحديثات حالة طلبات الصيانة وعروض أسعار التجار"
+                },
+                NotificationChannel(
+                    CHANNEL_WALLET,
+                    "المحفظة والإشعارات المالية",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "تنبيهات عامة لحالة العمليات المالية دون عرض بيانات حساسة"
+                },
+                NotificationChannel(
+                    CHANNEL_CHAT,
+                    "المحادثات والدعم الفني",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "رسائل المحادثة المحمية وتنبيهات الدعم الفني"
+                }
+            )
+            channels.forEach { manager.createNotificationChannel(it) }
+        }
+
+        fun sanitizePushText(raw: String): String {
+            return raw.replace(OTP_PATTERN, "••••").trim().take(180)
+        }
+
+        fun canPostNotifications(context: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        }
+
+        fun showNotification(
+            context: Context,
+            channelId: String,
+            title: String,
+            body: String,
+            notificationId: Int,
+            ticketId: String? = null
+        ) {
+            if (!canPostNotifications(context)) return
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (!ticketId.isNullOrBlank()) {
+                    putExtra("extra_sos_ticket_id", ticketId)
+                }
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                notificationId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(
+                    if (channelId == CHANNEL_SOS_URGENT || channelId == CHANNEL_CHAT) {
+                        NotificationCompat.PRIORITY_HIGH
+                    } else {
+                        NotificationCompat.PRIORITY_DEFAULT
+                    }
+                )
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            try {
+                NotificationManagerCompat.from(context).notify(notificationId, notification)
+            } catch (_: SecurityException) {
+                // Gracefully ignore if notification permission was revoked
+            }
+        }
+
+        fun computeDeviceId(context: Context): String {
+            val raw = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+                ?: "android_device"
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+            return "dev_" + digest.take(12).joinToString("") { "%02x".format(it) }
+        }
+
+        suspend fun syncCurrentFcmToken(context: Context, role: String = "CUSTOMER") {
+            try {
+                val token = FirebaseMessaging.getInstance().token.await()
+                syncTokenToFirestore(context, token, role)
+            } catch (_: Exception) {
+                // FCM may be unavailable in offline/local preview environments
+            }
+        }
+
+        suspend fun syncTokenToFirestore(
+            context: Context,
+            token: String,
+            role: String = "CUSTOMER"
+        ) {
+            if (token.length < 16) return
+            val user = Firebase.auth.currentUser ?: return
+            val allowedRole = role.uppercase().takeIf {
+                it in setOf(
+                    "CUSTOMER", "TECHNICIAN", "MERCHANT", "SUPPORT",
+                    "OPERATIONS", "FINANCE", "REVIEWER", "ADMIN", "SUPER_ADMIN"
+                )
+            } ?: "CUSTOMER"
+
+            try {
+                val db = FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+                val deviceId = computeDeviceId(context)
+                val payload = hashMapOf<String, Any>(
+                    "token" to token,
+                    "platform" to "ANDROID",
+                    "role" to allowedRole,
+                    "appVersion" to "1.0",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                db.collection("users")
+                    .document(user.uid)
+                    .collection("devices")
+                    .document(deviceId)
+                    .set(payload)
+                    .await()
+            } catch (_: Exception) {
+                // Best-effort sync; will retry on next launch/token refresh
+            }
+        }
+    }
+}

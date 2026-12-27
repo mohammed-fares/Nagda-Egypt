@@ -2,133 +2,55 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user profile, KYC verification, subscription tier, and wallet balance.",
+      "description": "User profile for Customer, Technician, Merchant, or Staff roles. Role, KYC, subscriptionTier, rating, cancellationCount, and walletBalanceEgp are strictly server-controlled.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
-        "displayName": { "type": "string", "description": "Full display name." },
-        "phone": { "type": "string", "description": "Optional masked/user phone number." },
-        "district": { "type": "string", "description": "Primary Greater Cairo district." },
-        "preferredRole": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "MERCHANT", "ADMIN"], "description": "Server-controlled role synchronized with custom claims." },
-        "rating": { "type": "number", "description": "Server-controlled average user rating from 0 to 5 (starts at 0)." },
-        "cancellationCount": { "type": "integer", "description": "Server-controlled unjustified cancellation counter (starts at 0)." },
-        "kycStatus": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED"], "description": "Server-controlled KYC state (starts at PENDING)." },
-        "subscriptionTier": { "type": "string", "enum": ["NONE", "SILVER", "GOLD"], "description": "Server-controlled subscription tier (starts at NONE)." },
-        "walletBalanceEgp": { "type": "integer", "description": "Server-controlled available EGP wallet balance (starts at 0)." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written via FieldValue.serverTimestamp()." }
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "district": { "type": "string" },
+        "preferredRole": {
+          "type": "string",
+          "enum": ["CUSTOMER", "TECHNICIAN", "MERCHANT", "SUPPORT", "OPERATIONS", "FINANCE", "REVIEWER", "ADMIN", "SUPER_ADMIN"]
+        },
+        "rating": { "type": "number" },
+        "cancellationCount": { "type": "integer" },
+        "kycStatus": {
+          "type": "string",
+          "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"]
+        },
+        "subscriptionTier": { "type": "string", "enum": ["NONE", "SILVER", "GOLD"] },
+        "walletBalanceEgp": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "district", "preferredRole", "rating", "cancellationCount", "kycStatus", "subscriptionTier", "walletBalanceEgp", "createdAt", "updatedAt"]
     },
-    "Vehicle": {
-      "title": "Vehicle",
-      "description": "Customer registered vehicle for faster roadside diagnostics and parts prep.",
+    "DeviceToken": {
+      "title": "DeviceToken",
+      "description": "FCM push notification token owned by a signed-in user.",
       "type": "object",
       "properties": {
-        "brand": { "type": "string" },
-        "model": { "type": "string" },
-        "year": { "type": "integer" },
-        "fuelType": { "type": "string", "enum": ["PETROL", "DIESEL", "HYBRID", "ELECTRIC", "GAS"] },
-        "plateNumber": { "type": "string" },
-        "color": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ANDROID", "IOS", "WEB"] },
+        "role": { "type": "string" },
+        "appVersion": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["brand", "model", "year", "fuelType", "plateNumber", "createdAt", "updatedAt"]
-    },
-    "SosRequest": {
-      "title": "SosRequest",
-      "description": "Roadside emergency SOS dispatch request with AI diagnosis, Arrival OTP, SLA timer, escrow, and 7-day warranty.",
-      "type": "object",
-      "properties": {
-        "vehicleLabel": { "type": "string" },
-        "district": { "type": "string" },
-        "landmark": { "type": "string" },
-        "faultCategory": { "type": "string" },
-        "descriptionText": { "type": "string" },
-        "aiDiagnosis": { "type": "string" },
-        "aiEstimatedEgp": { "type": "string" },
-        "aiUrgency": { "type": "string" },
-        "aiRecommendedRole": { "type": "string" },
-        "aiSafetyTip": { "type": "string" },
-        "arrivalOtp": { "type": "string" },
-        "status": { "type": "string", "enum": ["SEARCHING", "ASSIGNED", "ARRIVED", "COMPLETED", "CANCELLED"] },
-        "assignedTechName": { "type": "string" },
-        "assignedTechPhoneMasked": { "type": "string" },
-        "assignedTechEtaMin": { "type": "integer" },
-        "slaDeadlineMinutes": { "type": "integer" },
-        "dispatchFeeEgp": { "type": "integer" },
-        "scooterFeeEgp": { "type": "integer" },
-        "repairTotalEgp": { "type": "integer" },
-        "escrowHeld": { "type": "boolean" },
-        "warrantyActive": { "type": "boolean" },
-        "delayedFlag": { "type": "boolean" },
-        "customerRating": { "type": "integer" },
-        "ratingComment": { "type": "string" },
-        "latitude": { "type": "number" },
-        "longitude": { "type": "number" },
-        "locationLink": { "type": "string" },
-        "mediaSummary": { "type": "string" },
-        "obdCodes": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["vehicleLabel", "district", "landmark", "faultCategory", "descriptionText", "arrivalOtp", "status", "slaDeadlineMinutes", "dispatchFeeEgp", "scooterFeeEgp", "repairTotalEgp", "escrowHeld", "warrantyActive", "createdAt", "updatedAt"]
-    },
-    "ChatMessage": {
-      "title": "ChatMessage",
-      "description": "Anti-fraud filtered chat message tied to an SOS ticket.",
-      "type": "object",
-      "properties": {
-        "requestId": { "type": "string" },
-        "senderRole": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "SYSTEM"] },
-        "text": { "type": "string" },
-        "flaggedFraud": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["requestId", "senderRole", "text", "flaggedFraud", "createdAt"]
-    },
-    "MarketingCampaign": {
-      "title": "MarketingCampaign",
-      "description": "AI Marketing Studio generated post or Reels script classified as ORGANIC or PAID.",
-      "type": "object",
-      "properties": {
-        "topic": { "type": "string" },
-        "platform": { "type": "string" },
-        "campaignType": { "type": "string", "enum": ["ORGANIC", "PAID"] },
-        "targetDistrict": { "type": "string" },
-        "copyText": { "type": "string" },
-        "reelScript": { "type": "string" },
-        "ctaText": { "type": "string" },
-        "estimatedRoiTag": { "type": "string" },
-        "publishSlot": { "type": "string" },
-        "status": { "type": "string", "enum": ["DRAFT", "SCHEDULED", "PUBLISHED"] },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["topic", "platform", "campaignType", "targetDistrict", "copyText", "reelScript", "ctaText", "estimatedRoiTag", "publishSlot", "status", "createdAt", "updatedAt"]
-    },
-    "WalletTransaction": {
-      "title": "WalletTransaction",
-      "description": "Immutable EGP ledger entry for escrow holds, payouts, commissions, scooter fees, and subscriptions.",
-      "type": "object",
-      "properties": {
-        "title": { "type": "string" },
-        "amountEgp": { "type": "integer" },
-        "txType": { "type": "string", "enum": ["ESCROW_HOLD", "ESCROW_RELEASE", "PAYOUT", "WITHDRAW", "COMMISSION", "SUBSCRIPTION", "SCOOTER_FEE", "TOPUP", "REFERRAL_BONUS"], "description": "Written exclusively by trusted Cloud Functions / Admin SDK." },
-        "referenceId": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["title", "amountEgp", "txType", "referenceId", "createdAt"]
+      "required": ["token", "platform", "role", "updatedAt"]
     },
     "SosTicket": {
       "title": "SosTicket",
-      "description": "Shared real-time SOS emergency alarm and dispatch ticket synced with the web operations dashboard.",
+      "description": "Shared real-time SOS ticket. Secret arrival OTP is stored exclusively in /sos_tickets/{ticketId}/secrets/arrival (never exposed to technicians).",
       "type": "object",
       "properties": {
         "ticketId": { "type": "string" },
         "ownerUid": { "type": "string" },
-        "status": { "type": "string", "enum": ["EMERGENCY_TRIGGERED", "SEARCHING_TECH", "ASSIGNED", "ARRIVED", "COMPLETED", "CANCELLED"] },
+        "assignedTechUid": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["NEW", "SEARCHING", "ASSIGNED", "ACCEPTED", "ARRIVED", "IN_PROGRESS", "COMPLETED", "REJECTED", "CANCELLED", "EXPIRED", "EMERGENCY_TRIGGERED", "SEARCHING_TECH"]
+        },
         "customer": { "type": "object" },
         "vehicle": { "type": "object" },
         "location": { "type": "object" },
@@ -139,71 +61,75 @@
       },
       "required": ["ticketId", "ownerUid", "status", "customer", "vehicle", "location", "finance", "createdAt", "updatedAt"]
     },
-    "GlobalConfig": {
-      "title": "GlobalConfig",
-      "description": "Dynamic system configuration published by the operations dashboard (SLA window, referral rewards, 50m geo-lock).",
+    "SosArrivalSecret": {
+      "title": "SosArrivalSecret",
+      "description": "Private 4-digit OTP readable only by ticket owner, OPS, ADMIN, SUPER_ADMIN, and Cloud Functions.",
       "type": "object",
       "properties": {
-        "responseWindowSeconds": { "type": "integer" },
-        "autoReassignEnabled": { "type": "boolean" },
-        "geoLock50mEnabled": { "type": "boolean" },
-        "referralRewardEnabled": { "type": "boolean" },
-        "referralRewardAmountEgp": { "type": "integer" },
-        "referralGiftLabel": { "type": "string" },
-        "aiMarketingAutoPilotEnabled": { "type": "boolean" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["responseWindowSeconds", "autoReassignEnabled", "geoLock50mEnabled"]
-    },
-    "MerchantUpload": {
-      "title": "MerchantUpload",
-      "description": "Raw merchant price-list or catalog upload queued for AI parsing and product image enrichment.",
-      "type": "object",
-      "properties": {
-        "merchantId": { "type": "string" },
-        "rawTextContent": { "type": "string" },
-        "fileType": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "arrivalOtp": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["merchantId", "rawTextContent", "fileType", "createdAt"]
+      "required": ["ownerUid", "arrivalOtp", "createdAt"]
+    },
+    "MerchantProduct": {
+      "title": "MerchantProduct",
+      "description": "Spare parts inventory item synced for a merchant store.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "oemCode": { "type": "string" },
+        "compatibleCars": { "type": "string" },
+        "condition": { "type": "string" },
+        "priceEgp": { "type": "integer" },
+        "stockQty": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "priceEgp", "stockQty", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable server-written audit log record for RBAC, KYC, SOS transitions, and wallet operations.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetPath": { "type": "string" },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "targetPath", "createdAt"]
+    },
+    "ContactInquiry": {
+      "title": "ContactInquiry",
+      "description": "Public website inquiry ingested via submitContactInquiry Cloud Function.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "topic": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["NEW", "IN_REVIEW", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "message", "status", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "UserProfile" },
-      "description": "User profile, KYC state, subscription, and wallet balance."
-    },
-    "/users/{userId}/vehicles/{vehicleId}": {
-      "schema": { "$ref": "Vehicle" },
-      "description": "Vehicles registered by the user."
-    },
-    "/users/{userId}/sosRequests/{requestId}": {
-      "schema": { "$ref": "SosRequest" },
-      "description": "SOS roadside breakdown tickets and tracking state."
-    },
-    "/users/{userId}/chatMessages/{messageId}": {
-      "schema": { "$ref": "ChatMessage" },
-      "description": "Anti-fraud filtered messages per SOS ticket."
-    },
-    "/users/{userId}/marketingCampaigns/{campaignId}": {
-      "schema": { "$ref": "MarketingCampaign" },
-      "description": "AI-generated marketing campaigns and Reels scripts."
-    },
-    "/users/{userId}/walletTransactions/{txId}": {
-      "schema": { "$ref": "WalletTransaction" },
-      "description": "Immutable EGP escrow and wallet ledger."
-    },
-    "/sos_tickets/{ticketId}": {
-      "schema": { "$ref": "SosTicket" },
-      "description": "Immediate emergency SOS alarm and dispatch tickets synced with the operations dashboard."
-    },
-    "/system_settings/{settingId}": {
-      "schema": { "$ref": "GlobalConfig" },
-      "description": "Global dynamic configuration document (system_settings/global_config)."
-    },
-    "/merchant_uploads/{uploadId}": {
-      "schema": { "$ref": "MerchantUpload" },
-      "description": "Merchant catalog uploads queued for AI indexing."
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profile document" },
+    "/users/{userId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/DeviceToken" }, "description": "FCM push notification tokens" },
+    "/users/{userId}/notifications/{notifId}": { "description": "Server-generated notification inbox" },
+    "/users/{userId}/walletTransactions/{txId}": { "description": "Immutable server-only wallet ledger" },
+    "/sos_tickets/{ticketId}": { "schema": { "$ref": "#/entities/SosTicket" }, "description": "Unified real-time SOS ticket" },
+    "/sos_tickets/{ticketId}/secrets/{secretId}": { "schema": { "$ref": "#/entities/SosArrivalSecret" }, "description": "Isolated arrival OTP secret" },
+    "/sos_tickets/{ticketId}/events/{eventId}": { "description": "Immutable SOS state transition audit trail" },
+    "/merchants/{merchantId}/products/{productId}": { "schema": { "$ref": "#/entities/MerchantProduct" }, "description": "Merchant spare parts catalog" },
+    "/merchants/{merchantId}/orders/{orderId}": { "description": "Merchant spare parts orders" },
+    "/merchants/{merchantId}/invoices/{invoiceId}": { "description": "Server-issued VAT invoices" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable system audit trail" },
+    "/contact_inquiries/{inquiryId}": { "schema": { "$ref": "#/entities/ContactInquiry" }, "description": "Website contact inquiries" }
   }
 }

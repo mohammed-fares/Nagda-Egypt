@@ -124,8 +124,7 @@ object ScooterDeepLinker {
                     "&dropoff[nickname]=$encodedLabel"
             )
             ScooterProvider.FARE_SCOOTER -> Uri.parse(
-                "https://www.fares cooter.eg/ride?from=$pickupLat,$pickupLng&to=$dropLat,$dropLng&note=$encodedLabel"
-                    .replace(" ", "")
+                "https://www.farescooter.eg/ride?from=$pickupLat,$pickupLng&to=$dropLat,$dropLng&note=$encodedLabel"
             )
             ScooterProvider.DIDI_MOTO -> Uri.parse(
                 "https://maps.google.com/maps?saddr=$pickupLat,$pickupLng&daddr=$dropLat,$dropLng&dirflg=w"

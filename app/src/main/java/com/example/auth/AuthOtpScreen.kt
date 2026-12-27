@@ -826,9 +826,10 @@ fun AuthOtpScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "رمز التحقق التجريبي للتجربة داخل التطبيق:",
+                                    text = "وضع المعاينة المحلية (يتطلب تفعيل مزوّد SMS/WhatsApp للإرسال الحقيقي):",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = PremiumGoldDark
+                                    color = PremiumGoldDark,
+                                    textAlign = TextAlign.Center
                                 )
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(

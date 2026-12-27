@@ -1,0 +1,9 @@
+{
+  "name": "nagda-egypt-admin-dashboard",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Standalone Admin Dashboard for Nagda Egypt (admin.nagda-egypt.com) — RBAC gated with Firebase Auth custom claims",
+  "scripts": {
+    "check": "node --check app.js && node --check firebase-config.example.js"
+  }
+}

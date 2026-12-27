@@ -21,12 +21,46 @@ enum class FuelType(val labelAr: String) {
     GAS("غاز طبيعي")
 }
 
-enum class SosStatus(val labelAr: String) {
-    SEARCHING("جارٍ البحث عن فني"),
-    ASSIGNED("الفني في الطريق"),
-    ARRIVED("تم الوصول بالتحقق"),
-    COMPLETED("تم الإصلاح والضمان"),
-    CANCELLED("ملغى")
+enum class SosStatus(val labelAr: String, val labelEn: String) {
+    NEW("طلب جديد", "New Request"),
+    SEARCHING("جارٍ البحث عن فني", "Searching for Tech"),
+    ASSIGNED("تم تعيين فني", "Assigned"),
+    ACCEPTED("تم قبول الطلب والفني في الطريق", "Accepted / En Route"),
+    ARRIVED("تم الوصول بالتحقق", "Arrived & Verified"),
+    IN_PROGRESS("جارٍ الإصلاح", "Repair In Progress"),
+    COMPLETED("تم الإصلاح والضمان", "Completed"),
+    REJECTED("مرفوض", "Rejected"),
+    CANCELLED("ملغى", "Cancelled"),
+    EXPIRED("منتهي الصلاحية", "Expired");
+
+    fun canTransitionTo(next: SosStatus): Boolean = when (this) {
+        NEW -> next in setOf(SEARCHING, CANCELLED, EXPIRED)
+        SEARCHING -> next in setOf(ASSIGNED, CANCELLED, EXPIRED, REJECTED)
+        ASSIGNED -> next in setOf(ACCEPTED, REJECTED, CANCELLED, SEARCHING)
+        ACCEPTED -> next in setOf(ARRIVED, CANCELLED, SEARCHING)
+        ARRIVED -> next in setOf(IN_PROGRESS, COMPLETED, CANCELLED)
+        IN_PROGRESS -> next in setOf(COMPLETED, CANCELLED)
+        COMPLETED, REJECTED, CANCELLED, EXPIRED -> false
+    }
+
+    val isTerminal: Boolean
+        get() = this in setOf(COMPLETED, REJECTED, CANCELLED, EXPIRED)
+
+    companion object {
+        fun fromRaw(raw: String?): SosStatus = when (raw?.uppercase()) {
+            "EMERGENCY_TRIGGERED", "NEW" -> NEW
+            "SEARCHING_TECH", "SEARCHING" -> SEARCHING
+            "ASSIGNED" -> ASSIGNED
+            "ACCEPTED" -> ACCEPTED
+            "ARRIVED" -> ARRIVED
+            "IN_PROGRESS" -> IN_PROGRESS
+            "COMPLETED" -> COMPLETED
+            "REJECTED" -> REJECTED
+            "CANCELLED" -> CANCELLED
+            "EXPIRED" -> EXPIRED
+            else -> SEARCHING
+        }
+    }
 }
 
 enum class CampaignType(val labelAr: String) {
@@ -219,7 +253,7 @@ data class SosRequest(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val statusEnum: SosStatus
-        get() = SosStatus.entries.firstOrNull { it.name == status } ?: SosStatus.SEARCHING
+        get() = SosStatus.fromRaw(status)
 }
 
 @Keep
@@ -337,3 +371,44 @@ data class TechCandidate(
     val phoneMasked: String,
     val matchReason: String
 )
+
+@Keep
+@IgnoreExtraProperties
+data class NotificationRecord(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val category: String = "ORDER",
+    val ticketId: String? = null,
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MerchantProductDoc(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val category: String = "",
+    val oemCode: String = "",
+    val compatibleCars: String = "",
+    val condition: String = "جديد",
+    val priceEgp: Long = 0L,
+    val stockQty: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MerchantOrderDoc(
+    @DocumentId val id: String = "",
+    val merchantId: String = "",
+    val buyerUid: String = "",
+    val partName: String = "",
+    val qty: Long = 1L,
+    val totalEgp: Long = 0L,
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

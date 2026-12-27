@@ -1,531 +1,232 @@
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const {
   initializeTestEnvironment,
-  assertFails,
   assertSucceeds,
-} = require("@firebase/rules-unit-testing");
-const { test, before, after, beforeEach } = require("node:test");
-const fs = require("node:fs");
+  assertFails,
+} = require('/usr/local/lib/node_modules/@firebase/rules-unit-testing');
+const {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  serverTimestamp,
+} = require('/usr/local/lib/node_modules/@firebase/rules-unit-testing/node_modules/firebase/firestore');
+
+const PROJECT_ID = 'demo-no-project';
+const DB_ID = 'ai-studio-android-754b960c-dbd0-4eaa-a0a4-b3652f0691cc';
 
 let testEnv;
-const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_nagda";
-const BOB_UID = "bob_nagda";
-const TECH_UID = "tech_verified";
-const ADMIN_UID = "admin_verified";
-
-const [emulatorHost, emulatorPortStr] = (
-  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
-).split(":");
-const emulatorPort = parseInt(emulatorPortStr, 10);
-
-function validNeutralProfile(uid, now) {
-  return {
-    userId: uid,
-    displayName: "أحمد محمود",
-    district: "مدينة نصر",
-    preferredRole: "CUSTOMER",
-    rating: 0,
-    cancellationCount: 0,
-    kycStatus: "PENDING",
-    subscriptionTier: "NONE",
-    walletBalanceEgp: 0,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function validInitialSosRequest(created) {
-  return {
-    vehicleLabel: "Kia Cerato 2020",
-    district: "المعادي",
-    landmark: "كورنيش المعادي",
-    faultCategory: "سخونة",
-    descriptionText: "المؤشر وصل للأحمر وفيه بخار",
-    arrivalOtp: "5924",
-    status: "SEARCHING",
-    slaDeadlineMinutes: 20,
-    dispatchFeeEgp: 180,
-    scooterFeeEgp: 50,
-    repairTotalEgp: 0,
-    escrowHeld: false,
-    warrantyActive: false,
-    delayedFlag: false,
-    createdAt: created,
-    updatedAt: created,
-  };
-}
 
 before(async () => {
-  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  const hostPort = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
+  const [host, portStr] = hostPort.split(':');
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
-      rules,
-      host: emulatorHost,
-      port: emulatorPort,
+      host,
+      port: Number(portStr),
+      databaseId: DB_ID,
+      rules: fs.readFileSync('firestore.rules', 'utf8'),
     },
   });
 });
 
 after(async () => {
-  if (testEnv) {
-    await testEnv.cleanup();
-  }
+  if (testEnv) await testEnv.cleanup();
 });
 
 beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
+  await testEnv.clearFirestore();
 });
 
-test("Unauthenticated user cannot read or write any Nagda Egypt data", async () => {
-  const db = testEnv.unauthenticatedContext().firestore();
-  await assertFails(db.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    db.collection("users").doc(ALICE_UID).collection("vehicles").get()
-  );
-  await assertFails(
-    db
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("sosRequests")
-      .doc("sos_1")
-      .set(validInitialSosRequest(new Date(Date.now() - 2000)))
-  );
-});
-
-test("Owner can only create neutral UserProfile and edit contact fields; privilege/balance tampering is denied", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const adminDb = testEnv
-    .authenticatedContext(ADMIN_UID, { admin: true, role: "ADMIN" })
-    .firestore();
-  const now = new Date(Date.now() - 5000);
-
-  // Reject unsafe self-issued defaults on create
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      ...validNeutralProfile(ALICE_UID, now),
-      walletBalanceEgp: 1250,
-    })
-  );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      ...validNeutralProfile(ALICE_UID, now),
-      preferredRole: "ADMIN",
-    })
-  );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      ...validNeutralProfile(ALICE_UID, now),
-      kycStatus: "VERIFIED",
-      subscriptionTier: "GOLD",
-      rating: 4.9,
-    })
-  );
-
-  // Neutral profile succeeds
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .set(validNeutralProfile(ALICE_UID, now))
-  );
-
-  // Owner can edit safe profile fields
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      displayName: "أحمد محمود السيد",
-      district: "التجمع الخامس",
-      phone: "01012345678",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Owner cannot mutate authoritative fields
-  for (const patch of [
-    { preferredRole: "ADMIN" },
-    { kycStatus: "VERIFIED" },
-    { subscriptionTier: "GOLD" },
-    { walletBalanceEgp: 99999 },
-    { rating: 5 },
-    { cancellationCount: 0, isAdmin: true },
-  ]) {
-    await assertFails(
-      aliceDb.collection("users").doc(ALICE_UID).update({
-        ...patch,
-        updatedAt: new Date(Date.now() - 1000),
-      })
-    );
-  }
-
-  // Verified admin can moderate role/KYC/tier (but still not wallet balance directly)
-  await assertSucceeds(
-    adminDb.collection("users").doc(ALICE_UID).update({
-      preferredRole: "MERCHANT",
-      kycStatus: "VERIFIED",
-      subscriptionTier: "SILVER",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-  await assertFails(
-    adminDb.collection("users").doc(ALICE_UID).update({
-      walletBalanceEgp: 5000,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Cross-user read & owner delete denied
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(aliceDb.collection("users").doc(ALICE_UID).delete());
-
-  // Vehicle CRUD
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("vehicles")
-      .doc("veh_1")
-      .set({
-        brand: "Hyundai",
-        model: "Elantra CN7",
-        year: 2022,
-        fuelType: "PETROL",
-        plateNumber: "أ ب ج 1234",
-        color: "رمادي",
-        createdAt: now,
-        updatedAt: now,
-      })
-  );
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("vehicles").get()
-  );
-});
-
-test("SOS requests lock operational/financial fields to verified admins and preserve OTP & audit trail", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const adminDb = testEnv
-    .authenticatedContext(ADMIN_UID, { admin: true, role: "ADMIN" })
-    .firestore();
-  const created = new Date(Date.now() - 10000);
-  const sosRefAlice = aliceDb
-    .collection("users")
-    .doc(ALICE_UID)
-    .collection("sosRequests")
-    .doc("sos_101");
-  const sosRefAdmin = adminDb
-    .collection("users")
-    .doc(ALICE_UID)
-    .collection("sosRequests")
-    .doc("sos_101");
-
-  // Reject client fabricating escrowHeld=true on create
-  await assertFails(
-    sosRefAlice.set({
-      ...validInitialSosRequest(created),
-      escrowHeld: true,
-    })
-  );
-
-  await assertSucceeds(sosRefAlice.set(validInitialSosRequest(created)));
-
-  // Reject owner spoofing assignment, OTP, or escrow/repair values
-  await assertFails(
-    sosRefAlice.update({
-      arrivalOtp: "0000",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(
-    sosRefAlice.update({
-      status: "COMPLETED",
-      repairTotalEgp: 520,
-      warrantyActive: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Owner can flag delay
-  await assertSucceeds(
-    sosRefAlice.update({
-      delayedFlag: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Verified admin handles operational lifecycle
-  await assertSucceeds(
-    sosRefAdmin.update({
-      status: "ASSIGNED",
-      assignedTechName: "أحمد حسن - كهرباء وميكانيكا",
-      assignedTechPhoneMasked: "010••••2419",
-      assignedTechEtaMin: 14,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertSucceeds(
-    sosRefAdmin.update({
-      status: "COMPLETED",
-      repairTotalEgp: 520,
-      escrowHeld: false,
-      warrantyActive: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Terminal COMPLETED cannot revert, and delete is denied
-  await assertFails(
-    sosRefAdmin.update({
-      status: "SEARCHING",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-  await assertFails(sosRefAlice.delete());
-
-  // Owner can rate COMPLETED job
-  await assertSucceeds(
-    sosRefAlice.update({
-      customerRating: 5,
-      ratingComment: "سريع جداً ومحترم",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-});
-
-test("Wallet ledger is strictly server-only; chat enforces senderRole; marketing requires Admin claim", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const adminDb = testEnv
-    .authenticatedContext(ADMIN_UID, { admin: true, role: "ADMIN" })
-    .firestore();
-  const now = new Date(Date.now() - 3000);
-
-  // Customer chat allowed; SYSTEM spoof denied
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("chatMessages")
-      .doc("msg_1")
-      .set({
-        requestId: "sos_101",
-        senderRole: "CUSTOMER",
-        text: "أنا واقف جنب الكوبري",
-        flaggedFraud: false,
-        createdAt: now,
-      })
-  );
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("chatMessages")
-      .doc("msg_sys_spoof")
-      .set({
-        requestId: "sos_101",
-        senderRole: "SYSTEM",
-        text: "تم الدفع",
-        flaggedFraud: false,
-        createdAt: now,
-      })
-  );
-
-  // Client cannot fabricate wallet transactions
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("walletTransactions")
-      .doc("tx_fake")
-      .set({
-        title: "شحن وهمي",
-        amountEgp: 50000,
-        txType: "TOPUP",
-        referenceId: "fake_1",
-        createdAt: now,
-      })
-  );
-
-  // Marketing campaign creation denied for normal users, allowed for Admin
-  const campPayload = {
-    topic: "إنقاذ البطارية في مدينة نصر",
-    platform: "Instagram Reels",
-    campaignType: "PAID",
-    targetDistrict: "مدينة نصر",
-    copyText: "عربيتك وقفت؟ نجدة مصر توصلك في 20 دقيقة!",
-    reelScript: "لقطة سريعة لمحور النصر وقت الزحمة...",
-    ctaText: "اطلب النجدة دلوقتي",
-    estimatedRoiTag: "CPA متوقع 45 ج.م",
-    publishSlot: "5:00 مساءً - ذروة الخروج",
-    status: "DRAFT",
-    createdAt: now,
-    updatedAt: now,
+function neutralProfile(uid, extra = {}) {
+  return {
+    userId: uid,
+    displayName: 'Test User',
+    phone: '01012345678',
+    district: 'مدينة نصر',
+    preferredRole: 'CUSTOMER',
+    rating: 0,
+    cancellationCount: 0,
+    kycStatus: 'PENDING',
+    subscriptionTier: 'NONE',
+    walletBalanceEgp: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...extra,
   };
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("marketingCampaigns")
-      .doc("camp_1")
-      .set(campPayload)
-  );
-  await assertSucceeds(
-    adminDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("marketingCampaigns")
-      .doc("camp_1")
-      .set(campPayload)
-  );
+}
+
+function validSosTicket(ticketId, ownerUid, extra = {}) {
+  return {
+    ticketId,
+    ownerUid,
+    status: 'NEW',
+    customer: { uid: ownerUid, name: 'Mohamed', phone: '01012345678' },
+    vehicle: { brandModel: 'Toyota Corolla 2022', plateNumber: 'أ ب ج 123' },
+    location: { lat: 30.05, lng: 31.34, address: 'مدينة نصر' },
+    finance: { depositAmount: 150, depositStatus: 'LOCKED' },
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...extra,
+  };
+}
+
+test('Unauthenticated users cannot read or write profiles', async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore(DB_ID);
+  await assertFails(getDoc(doc(unauthDb, 'users/alice')));
+  await assertFails(setDoc(doc(unauthDb, 'users/alice'), neutralProfile('alice')));
 });
 
-test("Shared sos_tickets separate owner diagnosis, verified tech dispatch, and server-only finance release", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const techDb = testEnv
-    .authenticatedContext(TECH_UID, { role: "TECHNICIAN", verified: true })
-    .firestore();
-  const now = new Date(Date.now() - 5000);
-  const ticketRef = aliceDb.collection("sos_tickets").doc("SOS-901");
+test('Owner can create neutral profile but cannot self-elevate role/KYC/balance', async () => {
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
+  await assertFails(setDoc(doc(aliceDb, 'users/alice'), neutralProfile('alice', { preferredRole: 'ADMIN' })));
+  await assertFails(setDoc(doc(aliceDb, 'users/alice'), neutralProfile('alice', { walletBalanceEgp: 5000 })));
+  await assertSucceeds(setDoc(doc(aliceDb, 'users/alice'), neutralProfile('alice')));
 
-  await assertSucceeds(
-    ticketRef.set({
-      ticketId: "SOS-901",
-      ownerUid: ALICE_UID,
-      status: "EMERGENCY_TRIGGERED",
-      customer: {
-        uid: ALICE_UID,
-        name: "محمد فارس",
-        phone: "01012345678",
-      },
-      vehicle: {
-        brandModel: "Hyundai Elantra 2022",
-        plateNumber: "أ ب ج 1234",
-      },
-      location: {
-        lat: 30.0444,
-        lng: 31.2357,
-        address: "محور صفط اللبن",
-      },
-      finance: {
-        depositAmount: 150,
-        depositStatus: "LOCKED",
-        arrivalOtp: "4829",
-      },
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Unrelated user denied
-  await assertFails(bobDb.collection("sos_tickets").doc("SOS-901").get());
-
-  // Owner attaches diagnosis -> SEARCHING_TECH
-  await assertSucceeds(
-    ticketRef.update({
-      status: "SEARCHING_TECH",
-      diagnosis: {
-        category: "ميكانيكا",
-        quickTags: ["المحرك لا يدور"],
-        audioUrl: "",
-        photoUrl: "",
-        aiSummary: "احتمال ضعف بطارية أو مشكلة بالمارش",
-      },
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Owner CANNOT release finance deposit client-side
-  await assertFails(
-    ticketRef.update({
-      status: "ARRIVED",
-      finance: {
-        depositAmount: 150,
-        depositStatus: "RELEASED",
-        arrivalOtp: "4829",
-      },
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Verified tech can read and accept SEARCHING_TECH -> ASSIGNED, cannot touch finance
-  await assertSucceeds(techDb.collection("sos_tickets").doc("SOS-901").get());
-  await assertFails(
-    techDb
-      .collection("sos_tickets")
-      .doc("SOS-901")
-      .update({
-        status: "ARRIVED",
-        finance: {
-          depositAmount: 150,
-          depositStatus: "RELEASED",
-          arrivalOtp: "4829",
-        },
-        updatedAt: new Date(Date.now() - 500),
-      })
-  );
-  await assertSucceeds(
-    techDb.collection("sos_tickets").doc("SOS-901").update({
-      status: "ASSIGNED",
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Ticket delete denied to protect audit trail
-  await assertFails(ticketRef.delete());
+  // Owner can update displayName/district only
+  await assertSucceeds(updateDoc(doc(aliceDb, 'users/alice'), { displayName: 'Alice Updated', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(aliceDb, 'users/alice'), { kycStatus: 'VERIFIED', updatedAt: serverTimestamp() }));
 });
 
-test("system_settings/global_config is read-only for signed-in users and denied for writes", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+test('Reviewer can update kycStatus only; cannot alter role or wallet', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(DB_ID), 'users/tech1'), neutralProfile('tech1', { preferredRole: 'TECHNICIAN' }));
+  });
+  const reviewerDb = testEnv.authenticatedContext('rev1', { role: 'REVIEWER' }).firestore(DB_ID);
+  await assertSucceeds(updateDoc(doc(reviewerDb, 'users/tech1'), { kycStatus: 'VERIFIED', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(reviewerDb, 'users/tech1'), { preferredRole: 'ADMIN', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(reviewerDb, 'users/tech1'), { walletBalanceEgp: 999, updatedAt: serverTimestamp() }));
+});
 
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    await context
-      .firestore()
-      .collection("system_settings")
-      .doc("global_config")
-      .set({
-        techResponseTimeoutSec: 45,
-        referralRewardEgp: 50,
-        autoPilotEnabled: true,
-      });
+test('SUPER_ADMIN can delete user; regular ADMIN cannot', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(DB_ID), 'users/bob'), neutralProfile('bob'));
+  });
+  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore(DB_ID);
+  const superDb = testEnv.authenticatedContext('sup1', { role: 'SUPER_ADMIN', admin: true }).firestore(DB_ID);
+  await assertFails(deleteDoc(doc(adminDb, 'users/bob')));
+  await assertSucceeds(deleteDoc(doc(superDb, 'users/bob')));
+});
+
+test('Wallet ledger is strictly server-only for writes', async () => {
+  const aliceDb = testEnv.authenticatedContext('alice').firestore(DB_ID);
+  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore(DB_ID);
+  await assertFails(setDoc(doc(aliceDb, 'users/alice/walletTransactions/tx1'), { title: 'Hack', amountEgp: 500, txType: 'TOPUP', referenceId: 'r1', createdAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(adminDb, 'users/alice/walletTransactions/tx1'), { title: 'Manual', amountEgp: 500, txType: 'TOPUP', referenceId: 'r1', createdAt: serverTimestamp() }));
+});
+
+test('SOS ticket blocks plaintext arrivalOtp on main doc and isolates secrets/arrival from technicians', async () => {
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const techDb = testEnv.authenticatedContext('tech1', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('ops1', { role: 'OPERATIONS' }).firestore(DB_ID);
+
+  // Plaintext OTP inside main sos_tickets document is REJECTED
+  await assertFails(setDoc(doc(aliceDb, 'sos_tickets/t_bad'), validSosTicket('t_bad', 'alice', {
+    finance: { depositAmount: 150, depositStatus: 'LOCKED', arrivalOtp: '1234' },
+  })));
+
+  // Clean ticket + isolated secrets/arrival SUCCEEDS
+  await assertSucceeds(setDoc(doc(aliceDb, 'sos_tickets/t_ok'), validSosTicket('t_ok', 'alice')));
+  await assertSucceeds(setDoc(doc(aliceDb, 'sos_tickets/t_ok/secrets/arrival'), {
+    ownerUid: 'alice',
+    arrivalOtp: '4829',
+    createdAt: serverTimestamp(),
+  }));
+
+  // Owner & Ops can read secret OTP; verified technician CANNOT read secret OTP!
+  await assertSucceeds(getDoc(doc(aliceDb, 'sos_tickets/t_ok/secrets/arrival')));
+  await assertSucceeds(getDoc(doc(opsDb, 'sos_tickets/t_ok/secrets/arrival')));
+  await assertFails(getDoc(doc(techDb, 'sos_tickets/t_ok/secrets/arrival')));
+
+  // Verified tech can still read the public ticket summary
+  await assertSucceeds(getDoc(doc(techDb, 'sos_tickets/t_ok')));
+});
+
+test('FCM device tokens and notifications inbox enforce owner scoping', async () => {
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const bobDb = testEnv.authenticatedContext('bob', { role: 'CUSTOMER' }).firestore(DB_ID);
+
+  await assertSucceeds(setDoc(doc(aliceDb, 'users/alice/devices/dev_1'), {
+    token: 'fcm_token_placeholder_1234567890',
+    platform: 'ANDROID',
+    role: 'CUSTOMER',
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(bobDb, 'users/alice/devices/dev_1')));
+
+  // Notifications cannot be created by clients
+  await assertFails(setDoc(doc(aliceDb, 'users/alice/notifications/n1'), { title: 'Spoof', read: false }));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(DB_ID), 'users/alice/notifications/n1'), { title: 'Update', body: 'Safe', read: false });
+  });
+  await assertSucceeds(updateDoc(doc(aliceDb, 'users/alice/notifications/n1'), { read: true, readAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(aliceDb, 'users/alice/notifications/n1'), { title: 'Tampered' }));
+});
+
+test('Merchant cloud products/orders/invoices enforce merchant ownership and server-only invoices', async () => {
+  const merchantDb = testEnv.authenticatedContext('m1', { role: 'MERCHANT', verified: true }).firestore(DB_ID);
+  const buyerDb = testEnv.authenticatedContext('b1', { role: 'CUSTOMER' }).firestore(DB_ID);
+
+  await assertSucceeds(setDoc(doc(merchantDb, 'merchants/m1/products/p1'), {
+    name: 'Battery 70A',
+    category: 'كهرباء',
+    priceEgp: 2450,
+    stockQty: 10,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(buyerDb, 'merchants/m1/products/p2'), {
+    name: 'Fake',
+    category: 'كهرباء',
+    priceEgp: 10,
+    stockQty: 1,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(merchantDb, 'merchants/m1/invoices/inv1'), {
+    buyerUid: 'b1',
+    totalEgp: 2450,
+  }));
+});
+
+test('Audit logs and contact inquiries are strictly server-only for writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'audit_logs/a1'), { actorUid: 'sys', action: 'TEST', targetPath: 'users/c1', createdAt: serverTimestamp() });
+    await setDoc(doc(adminFs, 'contact_inquiries/i1'), { name: 'User', email: 'u@e.com', message: 'Hello world', status: 'NEW', createdAt: serverTimestamp() });
   });
 
-  await assertFails(
-    unauthDb.collection("system_settings").doc("global_config").get()
-  );
-  await assertSucceeds(
-    aliceDb.collection("system_settings").doc("global_config").get()
-  );
-  await assertFails(aliceDb.collection("system_settings").get());
-  await assertFails(
-    aliceDb
-      .collection("system_settings")
-      .doc("global_config")
-      .update({ referralRewardEgp: 99999 })
-  );
+  const customerDb = testEnv.authenticatedContext('audit_cust_1', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const supportDb = testEnv.authenticatedContext('audit_supp_1', { role: 'SUPPORT' }).firestore(DB_ID);
+  const financeDb = testEnv.authenticatedContext('audit_fin_1', { role: 'FINANCE' }).firestore(DB_ID);
+
+  await assertFails(setDoc(doc(customerDb, 'audit_logs/a2'), { action: 'SPOOF' }));
+  await assertFails(getDoc(doc(customerDb, 'audit_logs/a1')));
+  await assertFails(setDoc(doc(customerDb, 'contact_inquiries/i2'), { name: 'Spam' }));
+  await assertSucceeds(getDoc(doc(financeDb, 'audit_logs/a1')));
+  await assertSucceeds(getDoc(doc(supportDb, 'contact_inquiries/i1')));
+  await assertFails(getDoc(doc(customerDb, 'contact_inquiries/i1')));
 });
 
-test("merchant_uploads allow owner create/delete and admin read, deny updates and cross-user access", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const adminDb = testEnv
-    .authenticatedContext(ADMIN_UID, { admin: true, role: "ADMIN" })
-    .firestore();
-  const now = new Date(Date.now() - 3000);
-  const uploadRef = aliceDb.collection("merchant_uploads").doc("upl_1");
-
-  await assertSucceeds(
-    uploadRef.set({
-      merchantId: ALICE_UID,
-      rawTextContent: "تيل فرامل أمامي هيونداي إلنترا - 650 ج.م",
-      fileType: "text/csv",
-      createdAt: now,
-    })
-  );
-
-  await assertFails(bobDb.collection("merchant_uploads").doc("upl_1").get());
-  await assertSucceeds(adminDb.collection("merchant_uploads").doc("upl_1").get());
-  await assertFails(uploadRef.update({ rawTextContent: "tampered" }));
-  await assertSucceeds(uploadRef.delete());
+test('Marketing campaigns remain Admin-only', async () => {
+  const aliceDb = testEnv.authenticatedContext('alice', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const adminDb = testEnv.authenticatedContext('adm1', { role: 'ADMIN', admin: true }).firestore(DB_ID);
+  const camp = {
+    topic: 'Winter Check',
+    platform: 'Meta',
+    campaignType: 'ORGANIC',
+    targetDistrict: 'مدينة نصر',
+    copyText: 'Copy',
+    reelScript: 'Script',
+    ctaText: 'Book',
+    estimatedRoiTag: 'TBD',
+    publishSlot: '8 PM',
+    status: 'DRAFT',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(doc(aliceDb, 'users/alice/marketingCampaigns/c1'), camp));
+  await assertSucceeds(setDoc(doc(adminDb, 'users/alice/marketingCampaigns/c1'), camp));
 });

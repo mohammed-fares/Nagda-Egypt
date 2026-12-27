@@ -68,6 +68,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.OnboardingFlow
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
+import com.example.core.NagdaMessagingService
 import com.example.core.configureAppCheck
 import com.example.data.AppEdition
 import com.example.data.ExtendedProfileStore
@@ -135,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
+        NagdaMessagingService.ensureChannels(this)
 
         // STEP 2: Enable Edge-to-Edge layout and render Compose UI.
         val openAdminFromDeepLink = intent?.data?.let { uri ->
@@ -176,17 +178,24 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
     }
     var verifiedIsAdmin by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentUser?.uid) {
+    LaunchedEffect(currentUser?.uid, selectedEdition) {
         val u = currentUser
         if (u == null) {
             verifiedIsAdmin = false
         } else {
-            verifiedIsAdmin = try {
+            val verifiedRole = try {
                 val token = u.getIdToken(false).await()
-                token.claims["admin"] == true || token.claims["role"] == "ADMIN"
+                val role = token.claims["role"] as? String
+                when {
+                    role == "SUPER_ADMIN" -> "SUPER_ADMIN"
+                    token.claims["admin"] == true || role == "ADMIN" -> "ADMIN"
+                    else -> role ?: "CUSTOMER"
+                }
             } catch (_: Exception) {
-                false
+                "CUSTOMER"
             }
+            verifiedIsAdmin = verifiedRole == "ADMIN" || verifiedRole == "SUPER_ADMIN"
+            NagdaMessagingService.syncCurrentFcmToken(context, role = verifiedRole)
         }
     }
     var isDarkMono by remember {

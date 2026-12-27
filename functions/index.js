@@ -1,4 +1,4 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const {
@@ -11,7 +11,43 @@ admin.initializeApp();
 
 const DATABASE_ID = "ai-studio-android-754b960c-dbd0-4eaa-a0a4-b3652f0691cc";
 const INITIAL_ADMIN_EMAIL = "mf.z.hussein.pal@gmail.com";
-const ALLOWED_ROLES = new Set(["CUSTOMER", "TECHNICIAN", "MERCHANT", "ADMIN"]);
+
+const ALLOWED_ROLES = new Set([
+  "CUSTOMER",
+  "TECHNICIAN",
+  "MERCHANT",
+  "SUPPORT",
+  "OPERATIONS",
+  "FINANCE",
+  "REVIEWER",
+  "ADMIN",
+  "SUPER_ADMIN",
+]);
+
+const VALID_KYC_STATUSES = new Set([
+  "PENDING",
+  "UNDER_REVIEW",
+  "VERIFIED",
+  "REJECTED",
+  "SUSPENDED",
+]);
+
+const SOS_TRANSITIONS = {
+  NEW: new Set(["SEARCHING", "CANCELLED", "EXPIRED"]),
+  EMERGENCY_TRIGGERED: new Set(["SEARCHING", "SEARCHING_TECH", "CANCELLED", "EXPIRED"]),
+  SEARCHING: new Set(["ASSIGNED", "CANCELLED", "EXPIRED", "REJECTED"]),
+  SEARCHING_TECH: new Set(["ASSIGNED", "CANCELLED", "EXPIRED", "REJECTED"]),
+  ASSIGNED: new Set(["ACCEPTED", "REJECTED", "CANCELLED", "SEARCHING"]),
+  ACCEPTED: new Set(["ARRIVED", "CANCELLED", "SEARCHING"]),
+  ARRIVED: new Set(["IN_PROGRESS", "COMPLETED", "CANCELLED"]),
+  IN_PROGRESS: new Set(["COMPLETED", "CANCELLED"]),
+  COMPLETED: new Set(),
+  REJECTED: new Set(),
+  CANCELLED: new Set(),
+  EXPIRED: new Set(),
+};
+
+const OTP_REDACT_REGEX = /\b\d{4,6}\b/g;
 
 function db() {
   return getFirestore(DATABASE_ID);
@@ -24,38 +60,163 @@ function assertSignedIn(request) {
   return request.auth;
 }
 
-function isCallerAdmin(auth) {
+function getCallerRole(auth) {
   const token = auth.token || {};
-  return (
-    token.admin === true ||
-    token.role === "ADMIN" ||
+  if (
+    token.role === "SUPER_ADMIN" ||
     (token.email_verified === true &&
       typeof token.email === "string" &&
       token.email.toLowerCase() === INITIAL_ADMIN_EMAIL.toLowerCase())
-  );
+  ) {
+    return "SUPER_ADMIN";
+  }
+  if (token.admin === true || token.role === "ADMIN") {
+    return "ADMIN";
+  }
+  return typeof token.role === "string" ? token.role : "CUSTOMER";
+}
+
+function isCallerAdmin(auth) {
+  const role = getCallerRole(auth);
+  return role === "ADMIN" || role === "SUPER_ADMIN";
+}
+
+function isCallerOps(auth) {
+  const role = getCallerRole(auth);
+  return role === "OPERATIONS" || role === "ADMIN" || role === "SUPER_ADMIN";
+}
+
+function isCallerReviewer(auth) {
+  const role = getCallerRole(auth);
+  return role === "REVIEWER" || role === "ADMIN" || role === "SUPER_ADMIN";
+}
+
+function isValidId(id) {
+  return typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+function sanitizePushText(text) {
+  return String(text || "").replace(OTP_REDACT_REGEX, "••••").trim().slice(0, 180);
+}
+
+async function writeAuditLog(writer, { actorUid, actorRole, action, targetPath, metadata = {} }) {
+  const ref = db().collection("audit_logs").doc();
+  const payload = {
+    actorUid: String(actorUid || "system"),
+    actorRole: String(actorRole || "SYSTEM"),
+    action: String(action || "UNKNOWN").slice(0, 80),
+    targetPath: String(targetPath || "").slice(0, 200),
+    metadata,
+    createdAt: FieldValue.serverTimestamp(),
+  };
+  if (writer && typeof writer.set === "function") {
+    writer.set(ref, payload);
+  } else {
+    await ref.set(payload);
+  }
+  return ref.id;
+}
+
+async function sendSafeNotification({ targetUid, title, body, category = "ORDER", ticketId = "", eventId = "" }) {
+  if (!isValidId(targetUid)) return { sent: 0 };
+  const safeTitle = sanitizePushText(title);
+  const safeBody = sanitizePushText(body);
+
+  // Persist in-app notification inbox record
+  await db()
+    .collection("users")
+    .doc(targetUid)
+    .collection("notifications")
+    .add({
+      title: safeTitle,
+      body: safeBody,
+      category: String(category).toUpperCase().slice(0, 20),
+      ticketId: ticketId ? String(ticketId).slice(0, 128) : null,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+  // Load FCM tokens for user
+  const devSnap = await db()
+    .collection("users")
+    .doc(targetUid)
+    .collection("devices")
+    .get();
+  if (devSnap.empty) return { sent: 0 };
+
+  const tokenDocs = [];
+  devSnap.forEach((doc) => {
+    const token = doc.data()?.token;
+    if (typeof token === "string" && token.length >= 16) {
+      tokenDocs.push({ id: doc.id, token });
+    }
+  });
+  if (tokenDocs.length === 0) return { sent: 0 };
+
+  const resp = await admin.messaging().sendEachForMulticast({
+    tokens: tokenDocs.map((d) => d.token),
+    notification: { title: safeTitle, body: safeBody },
+    data: {
+      category: String(category).toUpperCase().slice(0, 20),
+      ticketId: String(ticketId || "").slice(0, 128),
+      eventId: String(eventId || "").slice(0, 128),
+    },
+    android: {
+      priority: category === "SOS" || category === "URGENT" ? "high" : "normal",
+    },
+  });
+
+  // Clean up invalid/unregistered tokens
+  const cleanup = [];
+  resp.responses.forEach((r, idx) => {
+    if (!r.success) {
+      const code = r.error?.code || "";
+      if (
+        code === "messaging/registration-token-not-registered" ||
+        code === "messaging/invalid-registration-token"
+      ) {
+        cleanup.push(
+          db()
+            .collection("users")
+            .doc(targetUid)
+            .collection("devices")
+            .doc(tokenDocs[idx].id)
+            .delete()
+        );
+      }
+    }
+  });
+  if (cleanup.length > 0) await Promise.allSettled(cleanup);
+
+  return { sent: resp.successCount, failed: resp.failureCount };
 }
 
 /**
- * Assign verified role claims (CUSTOMER, TECHNICIAN, MERCHANT, ADMIN).
- * Caller must already hold verified ADMIN privileges or be the verified initial owner email.
+ * 1. Assign verified RBAC role claims across all 9 platform roles.
+ *    Only ADMIN/SUPER_ADMIN (or verified owner email) may assign roles;
+ *    only SUPER_ADMIN may grant ADMIN or SUPER_ADMIN.
  */
 exports.assignUserRole = onCall(async (request) => {
   const auth = assertSignedIn(request);
+  const callerRole = getCallerRole(auth);
   if (!isCallerAdmin(auth)) {
     throw new HttpsError("permission-denied", "Admin privileges required.");
   }
 
   const { targetUid, role, verified = false, kycStatus } = request.data || {};
-  if (typeof targetUid !== "string" || targetUid.length < 1 || targetUid.length > 128) {
+  if (!isValidId(targetUid)) {
     throw new HttpsError("invalid-argument", "Invalid targetUid.");
   }
   if (!ALLOWED_ROLES.has(role)) {
     throw new HttpsError("invalid-argument", "Invalid role.");
   }
+  if ((role === "ADMIN" || role === "SUPER_ADMIN") && callerRole !== "SUPER_ADMIN") {
+    throw new HttpsError("permission-denied", "Only SUPER_ADMIN may grant ADMIN or SUPER_ADMIN.");
+  }
 
   const claims = {
     role,
-    admin: role === "ADMIN",
+    admin: role === "ADMIN" || role === "SUPER_ADMIN",
     verified: Boolean(verified),
   };
   await admin.auth().setCustomUserClaims(targetUid, claims);
@@ -64,22 +225,192 @@ exports.assignUserRole = onCall(async (request) => {
     preferredRole: role,
     updatedAt: FieldValue.serverTimestamp(),
   };
-  if (kycStatus === "PENDING" || kycStatus === "UNDER_REVIEW" || kycStatus === "VERIFIED") {
+  if (VALID_KYC_STATUSES.has(kycStatus)) {
     updates.kycStatus = kycStatus;
   }
   await db().collection("users").doc(targetUid).set(updates, { merge: true });
+
+  await writeAuditLog(null, {
+    actorUid: auth.uid,
+    actorRole: callerRole,
+    action: "ASSIGN_USER_ROLE",
+    targetPath: `users/${targetUid}`,
+    metadata: { role, verified: Boolean(verified), kycStatus: kycStatus || null },
+  });
 
   return { ok: true, targetUid, role, verified: Boolean(verified) };
 });
 
 /**
- * Verify technician arrival OTP server-side and atomically release the ticket deposit
- * plus record an immutable ledger entry.
+ * 2. Review & approve/reject/suspend KYC for technicians and merchants.
+ */
+exports.reviewKycDocument = onCall(async (request) => {
+  const auth = assertSignedIn(request);
+  if (!isCallerReviewer(auth)) {
+    throw new HttpsError("permission-denied", "Reviewer or Admin privileges required.");
+  }
+  const { targetUid, kycStatus, note = "" } = request.data || {};
+  if (!isValidId(targetUid) || !VALID_KYC_STATUSES.has(kycStatus)) {
+    throw new HttpsError("invalid-argument", "Invalid targetUid or kycStatus.");
+  }
+
+  const userRecord = await admin.auth().getUser(targetUid);
+  const currentClaims = userRecord.customClaims || {};
+  const nextClaims = {
+    ...currentClaims,
+    verified: kycStatus === "VERIFIED",
+  };
+  await admin.auth().setCustomUserClaims(targetUid, nextClaims);
+
+  await db().collection("users").doc(targetUid).set(
+    {
+      kycStatus,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  await writeAuditLog(null, {
+    actorUid: auth.uid,
+    actorRole: getCallerRole(auth),
+    action: "REVIEW_KYC",
+    targetPath: `users/${targetUid}`,
+    metadata: { kycStatus, note: String(note || "").slice(0, 200) },
+  });
+
+  await sendSafeNotification({
+    targetUid,
+    title: "تحديث حالة التوثيق",
+    body:
+      kycStatus === "VERIFIED"
+        ? "تم توثيق حسابك بنجاح ويمكنك الآن استقبال الطلبات."
+        : "تم تحديث حالة مراجعة مستنداتك داخل نجدة مصر.",
+    category: "ORDER",
+  });
+
+  return { ok: true, targetUid, kycStatus };
+});
+
+/**
+ * 3. Unified SOS Ticket state machine transition with audit trail & FCM push notifications.
+ */
+exports.transitionSosTicket = onCall(async (request) => {
+  const auth = assertSignedIn(request);
+  const callerRole = getCallerRole(auth);
+  const { ticketId, nextStatus, assignedTechUid, note = "" } = request.data || {};
+
+  if (!isValidId(ticketId)) {
+    throw new HttpsError("invalid-argument", "Invalid ticketId.");
+  }
+  const targetStatus = String(nextStatus || "").toUpperCase();
+  if (!SOS_TRANSITIONS[targetStatus]) {
+    throw new HttpsError("invalid-argument", "Unsupported SOS status.");
+  }
+
+  const isTech = auth.token?.role === "TECHNICIAN" && auth.token?.verified === true;
+  const ticketRef = db().collection("sos_tickets").doc(ticketId);
+
+  const txResult = await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ticketRef);
+    if (!snap.exists) throw new HttpsError("not-found", "Ticket not found.");
+    const ticket = snap.data();
+    const fromStatus = ticket.status;
+
+    const allowedNext = SOS_TRANSITIONS[fromStatus] || new Set();
+    if (!allowedNext.has(targetStatus)) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Transition from ${fromStatus} to ${targetStatus} is not permitted.`
+      );
+    }
+
+    const isOwner = ticket.ownerUid === auth.uid;
+    const isAssignedTech = isTech && ticket.assignedTechUid === auth.uid;
+
+    // Authorization matrix per transition
+    let permitted = false;
+    if (isCallerOps(auth)) permitted = true;
+    else if (isOwner && targetStatus === "CANCELLED" && ["NEW", "SEARCHING", "EMERGENCY_TRIGGERED", "SEARCHING_TECH"].includes(fromStatus)) permitted = true;
+    else if (isTech && targetStatus === "ASSIGNED" && ["SEARCHING", "SEARCHING_TECH"].includes(fromStatus)) permitted = true;
+    else if (isAssignedTech && ["ACCEPTED", "REJECTED", "IN_PROGRESS", "COMPLETED"].includes(targetStatus)) permitted = true;
+
+    if (!permitted) {
+      throw new HttpsError("permission-denied", "You are not authorized for this ticket transition.");
+    }
+
+    const updates = {
+      status: targetStatus,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    if (targetStatus === "ASSIGNED") {
+      updates.assignedTechUid = isCallerOps(auth) && isValidId(assignedTechUid) ? assignedTechUid : auth.uid;
+    }
+    if (targetStatus === "REJECTED" && fromStatus === "ASSIGNED") {
+      updates.assignedTechUid = null;
+    }
+
+    tx.update(ticketRef, updates);
+
+    const eventRef = ticketRef.collection("events").doc();
+    tx.set(eventRef, {
+      fromStatus,
+      toStatus: targetStatus,
+      actorUid: auth.uid,
+      actorRole: callerRole,
+      note: String(note || "").slice(0, 200),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    await writeAuditLog(tx, {
+      actorUid: auth.uid,
+      actorRole: callerRole,
+      action: "SOS_TRANSITION",
+      targetPath: `sos_tickets/${ticketId}`,
+      metadata: { fromStatus, toStatus: targetStatus, assignedTechUid: updates.assignedTechUid ?? ticket.assignedTechUid ?? null },
+    });
+
+    return {
+      eventId: eventRef.id,
+      ownerUid: ticket.ownerUid,
+      assignedTechUid: updates.assignedTechUid ?? ticket.assignedTechUid ?? null,
+      fromStatus,
+      toStatus: targetStatus,
+    };
+  });
+
+  // Notify customer safely (never send OTP/PII/financial data in push text)
+  await sendSafeNotification({
+    targetUid: txResult.ownerUid,
+    title: "تحديث بلاغ الاستغاثة",
+    body: `تم تحديث حالة طلبك إلى: ${txResult.toStatus}`,
+    category: "SOS",
+    ticketId,
+    eventId: txResult.eventId,
+  });
+
+  if (txResult.assignedTechUid && txResult.assignedTechUid !== auth.uid) {
+    await sendSafeNotification({
+      targetUid: txResult.assignedTechUid,
+      title: "مهمة استغاثة محدثة",
+      body: `حالة المهمة الآن: ${txResult.toStatus}`,
+      category: "SOS",
+      ticketId,
+      eventId: txResult.eventId,
+    });
+  }
+
+  return { ok: true, ...txResult };
+});
+
+/**
+ * 4. Verify arrival OTP read ONLY from isolated secrets/arrival subcollection,
+ *    verify assignedTechUid match, enforce idempotency, release deposit & write audit log.
  */
 exports.verifyArrivalAndReleaseDeposit = onCall(async (request) => {
   const auth = assertSignedIn(request);
+  const callerRole = getCallerRole(auth);
   const { ticketId, enteredOtp } = request.data || {};
-  if (typeof ticketId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(ticketId)) {
+  if (!isValidId(ticketId)) {
     throw new HttpsError("invalid-argument", "Invalid ticketId.");
   }
   if (typeof enteredOtp !== "string" || !/^[0-9]{4}$/.test(enteredOtp.trim())) {
@@ -94,33 +425,50 @@ exports.verifyArrivalAndReleaseDeposit = onCall(async (request) => {
   }
 
   const ticketRef = db().collection("sos_tickets").doc(ticketId);
+  const secretRef = ticketRef.collection("secrets").doc("arrival");
+
   const result = await db().runTransaction(async (tx) => {
-    const snap = await tx.get(ticketRef);
-    if (!snap.exists) {
+    const [ticketSnap, secretSnap] = await Promise.all([tx.get(ticketRef), tx.get(secretRef)]);
+    if (!ticketSnap.exists) {
       throw new HttpsError("not-found", "Ticket not found.");
     }
-    const ticket = snap.data();
+    const ticket = ticketSnap.data();
+    if (!callerIsAdmin && ticket.assignedTechUid !== auth.uid) {
+      throw new HttpsError("permission-denied", "Only the assigned technician may confirm arrival.");
+    }
+
     const finance = ticket.finance || {};
     if (finance.depositStatus !== "LOCKED") {
       throw new HttpsError("failed-precondition", "Deposit is already processed.");
     }
-    if (ticket.status !== "ASSIGNED" && ticket.status !== "SEARCHING_TECH") {
+    if (!["ASSIGNED", "ACCEPTED", "SEARCHING_TECH"].includes(ticket.status)) {
       throw new HttpsError("failed-precondition", "Ticket is not awaiting arrival.");
     }
-    if (String(finance.arrivalOtp) !== enteredOtp.trim()) {
+
+    const storedOtp = secretSnap.exists ? secretSnap.data().arrivalOtp : finance.arrivalOtp;
+    if (!storedOtp || String(storedOtp) !== enteredOtp.trim()) {
+      await writeAuditLog(tx, {
+        actorUid: auth.uid,
+        actorRole: callerRole,
+        action: "ARRIVAL_OTP_FAILED",
+        targetPath: `sos_tickets/${ticketId}`,
+      });
       return { verified: false };
     }
 
     const depositAmount = Number.isInteger(finance.depositAmount) ? finance.depositAmount : 0;
+    const targetTechUid = ticket.assignedTechUid || auth.uid;
+    const userRef = depositAmount > 0 && isValidId(targetTechUid) ? db().collection("users").doc(targetTechUid) : null;
+    const ledgerRef = userRef ? userRef.collection("walletTransactions").doc(`escrow_${ticketId}`) : null;
+    const existingLedger = ledgerRef ? await tx.get(ledgerRef) : null;
+
     tx.update(ticketRef, {
       status: "ARRIVED",
       "finance.depositStatus": "RELEASED",
       updatedAt: FieldValue.serverTimestamp(),
     });
 
-    if (depositAmount > 0) {
-      const userRef = db().collection("users").doc(auth.uid);
-      const ledgerRef = userRef.collection("walletTransactions").doc();
+    if (userRef && ledgerRef && existingLedger && !existingLedger.exists) {
       tx.set(ledgerRef, {
         title: `تحرير عربون وصول البلاغ #${ticketId.slice(-6)}`,
         amountEgp: depositAmount,
@@ -128,25 +476,57 @@ exports.verifyArrivalAndReleaseDeposit = onCall(async (request) => {
         referenceId: ticketId,
         createdAt: FieldValue.serverTimestamp(),
       });
-      tx.update(userRef, {
-        walletBalanceEgp: FieldValue.increment(depositAmount),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+      tx.set(
+        userRef,
+        {
+          walletBalanceEgp: FieldValue.increment(depositAmount),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
     }
 
-    return { verified: true, releasedEgp: depositAmount };
+    const eventRef = ticketRef.collection("events").doc();
+    tx.set(eventRef, {
+      fromStatus: ticket.status,
+      toStatus: "ARRIVED",
+      actorUid: auth.uid,
+      actorRole: callerRole,
+      note: "Arrival OTP verified server-side",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    await writeAuditLog(tx, {
+      actorUid: auth.uid,
+      actorRole: callerRole,
+      action: "ARRIVAL_OTP_VERIFIED_RELEASE",
+      targetPath: `sos_tickets/${ticketId}`,
+      metadata: { releasedEgp: depositAmount, targetTechUid },
+    });
+
+    return { verified: true, releasedEgp: depositAmount, ownerUid: ticket.ownerUid };
   });
 
-  return result;
+  if (result.verified && result.ownerUid) {
+    await sendSafeNotification({
+      targetUid: result.ownerUid,
+      title: "تم تأكيد وصول الفني",
+      body: "تم التحقق من وصول الفني بنجاح وبدء خدمة الإنقاذ.",
+      category: "SOS",
+      ticketId,
+    });
+  }
+
+  return { verified: result.verified, releasedEgp: result.releasedEgp || 0 };
 });
 
 /**
- * Record a server-validated withdrawal request inside a transaction.
- * Funds stay marked PENDING_PAYOUT_PROVIDER until a live payment gateway webhook confirms transfer.
+ * 5. Idempotent server-validated withdrawal request.
+ *    Always remains PENDING_PAYOUT_PROVIDER until a live gateway webhook settles transfer.
  */
 exports.requestWalletWithdrawal = onCall(async (request) => {
   const auth = assertSignedIn(request);
-  const { amountEgp, methodLabel } = request.data || {};
+  const { amountEgp, methodLabel, idempotencyKey } = request.data || {};
   const amount = Number(amountEgp);
   if (!Number.isInteger(amount) || amount < 50 || amount > 100000) {
     throw new HttpsError("invalid-argument", "Withdrawal amount must be an integer between 50 and 100000 EGP.");
@@ -155,15 +535,20 @@ exports.requestWalletWithdrawal = onCall(async (request) => {
   if (!safeMethod) {
     throw new HttpsError("invalid-argument", "Valid payout method is required.");
   }
+  const safeKey = isValidId(idempotencyKey) ? idempotencyKey : `wd_${Date.now()}`;
 
   const userRef = db().collection("users").doc(auth.uid);
-  const txId = `wd_${Date.now()}`;
-  await db().runTransaction(async (tx) => {
-    const snap = await tx.get(userRef);
-    if (!snap.exists) {
+  const ledgerRef = userRef.collection("walletTransactions").doc(safeKey);
+
+  const txResult = await db().runTransaction(async (tx) => {
+    const [userSnap, existingTxSnap] = await Promise.all([tx.get(userRef), tx.get(ledgerRef)]);
+    if (existingTxSnap.exists) {
+      return { ok: true, referenceId: safeKey, status: "PENDING_PAYOUT_PROVIDER", deduplicated: true };
+    }
+    if (!userSnap.exists) {
       throw new HttpsError("not-found", "User profile not found.");
     }
-    const balance = Number(snap.data().walletBalanceEgp || 0);
+    const balance = Number(userSnap.data().walletBalanceEgp || 0);
     if (balance < amount) {
       throw new HttpsError("failed-precondition", "Insufficient wallet balance.");
     }
@@ -171,21 +556,102 @@ exports.requestWalletWithdrawal = onCall(async (request) => {
       walletBalanceEgp: FieldValue.increment(-amount),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    const ledgerRef = userRef.collection("walletTransactions").doc(txId);
     tx.set(ledgerRef, {
       title: `طلب سحب إلى ${safeMethod} (بانتظار بوابة الصرف)`,
       amountEgp: -amount,
       txType: "WITHDRAW",
-      referenceId: txId,
+      referenceId: safeKey,
+      payoutStatus: "PENDING_PAYOUT_PROVIDER",
       createdAt: FieldValue.serverTimestamp(),
     });
+
+    await writeAuditLog(tx, {
+      actorUid: auth.uid,
+      actorRole: getCallerRole(auth),
+      action: "REQUEST_WALLET_WITHDRAWAL",
+      targetPath: `users/${auth.uid}/walletTransactions/${safeKey}`,
+      metadata: { amountEgp: amount, methodLabel: safeMethod, status: "PENDING_PAYOUT_PROVIDER" },
+    });
+
+    return { ok: true, referenceId: safeKey, status: "PENDING_PAYOUT_PROVIDER", deduplicated: false };
   });
 
-  return { ok: true, referenceId: txId, status: "PENDING_PAYOUT_PROVIDER" };
+  await sendSafeNotification({
+    targetUid: auth.uid,
+    title: "تم استلام طلب السحب",
+    body: "طلب السحب قيد المراجعة بانتظار تأكيد مزوّد الدفع الإلكتروني.",
+    category: "WALLET",
+  });
+
+  return txResult;
 });
 
 /**
- * Admin-only marketing campaign dispatcher returning honest provider readiness status.
+ * 6. Register or refresh FCM device token via callable function (for Web Admin / clients).
+ */
+exports.registerDeviceToken = onCall(async (request) => {
+  const auth = assertSignedIn(request);
+  const { deviceId, token, platform = "WEB" } = request.data || {};
+  if (!isValidId(deviceId) || typeof token !== "string" || token.length < 16 || token.length > 4096) {
+    throw new HttpsError("invalid-argument", "Invalid deviceId or FCM token.");
+  }
+  const safePlatform = ["ANDROID", "IOS", "WEB"].includes(String(platform).toUpperCase())
+    ? String(platform).toUpperCase()
+    : "WEB";
+
+  await db()
+    .collection("users")
+    .doc(auth.uid)
+    .collection("devices")
+    .doc(deviceId)
+    .set({
+      token,
+      platform: safePlatform,
+      role: getCallerRole(auth),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+  return { ok: true, deviceId, platform: safePlatform };
+});
+
+/**
+ * 7. Public Website Contact Inquiry ingestion endpoint (no direct public Firestore writes).
+ */
+exports.submitContactInquiry = onRequest({ cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ ok: false, error: "Method not allowed" });
+    return;
+  }
+  try {
+    const body = req.body || {};
+    const name = String(body.name || "").trim().slice(0, 100);
+    const email = String(body.email || "").trim().slice(0, 120);
+    const phone = String(body.phone || "").trim().slice(0, 30);
+    const topic = String(body.topic || "GENERAL").trim().slice(0, 60);
+    const message = String(body.message || "").trim().slice(0, 2000);
+
+    if (name.length < 2 || !email.includes("@") || message.length < 10) {
+      res.status(400).json({ ok: false, error: "Please provide valid name, email, and message." });
+      return;
+    }
+
+    const ref = await db().collection("contact_inquiries").add({
+      name,
+      email,
+      phone,
+      topic,
+      message,
+      status: "NEW",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    res.status(201).json({ ok: true, inquiryId: ref.id });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: "Unable to record inquiry right now." });
+  }
+});
+
+/**
+ * 8. Admin-only marketing campaign dispatcher returning honest provider readiness status.
  */
 exports.dispatchMarketingCampaign = onCall(async (request) => {
   const auth = assertSignedIn(request);
@@ -194,6 +660,14 @@ exports.dispatchMarketingCampaign = onCall(async (request) => {
   }
   const { platform, topic, targetSegment } = request.data || {};
   const payload = { topic: String(topic || ""), targetSegment: String(targetSegment || "CAIRO") };
+
+  await writeAuditLog(null, {
+    actorUid: auth.uid,
+    actorRole: getCallerRole(auth),
+    action: "DISPATCH_MARKETING_CAMPAIGN",
+    targetPath: `marketing/${String(platform || "").toUpperCase()}`,
+    metadata: payload,
+  });
 
   switch (String(platform || "").toUpperCase()) {
     case "META":

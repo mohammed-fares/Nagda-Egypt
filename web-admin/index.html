@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>لوحة التحكم المركزية | نجدة مصر — Nagda Egypt Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">ن</div>
+        <div>
+          <strong data-ar="نجدة مصر" data-en="Nagda Egypt">نجدة مصر</strong>
+          <small data-ar="لوحة الإدارة المركزية" data-en="Admin Control Panel">لوحة الإدارة المركزية</small>
+        </div>
+      </div>
+      <div class="env-pill" id="connection-status" data-ar="بانتظار ربط Firebase Web Config" data-en="Awaiting Firebase Web Config">
+        بانتظار ربط Firebase Web Config
+      </div>
+      <nav id="sidebar-nav" aria-label="Admin sections"></nav>
+      <div class="sidebar-footer">
+        <button id="lang-toggle" class="btn-outline" type="button">EN / العربية</button>
+        <button id="auth-btn" class="btn-gold" type="button" data-ar="تسجيل الدخول بحساب Google" data-en="Sign in with Google">
+          تسجيل الدخول بحساب Google
+        </button>
+        <div id="user-badge" class="user-badge hidden"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title" data-ar="نظرة عامة على العمليات" data-en="Operations Overview">نظرة عامة على العمليات</h1>
+          <p id="page-subtitle" data-ar="المراقبة المركزية لمنظومة نجدة مصر — محمية بصلاحيات RBAC" data-en="Centralized monitoring for Nagda Egypt — protected by RBAC">
+            المراقبة المركزية لمنظومة نجدة مصر — محمية بصلاحيات RBAC
+          </p>
+        </div>
+        <div class="topbar-actions">
+          <span class="role-chip" id="role-chip" data-ar="غير مسجّل" data-en="Signed Out">غير مسجّل</span>
+        </div>
+      </header>
+
+      <section id="content-area" class="content"></main>
+    </main>
+  </div>
+
+  <script src="firebase-config.example.js"></script>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

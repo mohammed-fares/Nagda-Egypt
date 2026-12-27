@@ -375,7 +375,7 @@ class NagdaAiService {
     )
 
     private val primaryAutoReplyModel by lazy {
-        buildModel("gemini-4-hydrogen", ThinkingLevel.MINIMAL, autoReplySchema)
+        buildModel("gemini-4-hydrogen", ThinkingLevel.LOW, autoReplySchema)
     }
 
     private val fallbackAutoReplyModel by lazy {

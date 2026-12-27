@@ -1,0 +1,9 @@
+{
+  "name": "nagda-egypt-official-website",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Standalone Official Public Website for Nagda Egypt (nagda-egypt.com)",
+  "scripts": {
+    "check": "node --check app.js"
+  }
+}
