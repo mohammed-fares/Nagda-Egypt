@@ -2,7 +2,7 @@ name: Nagda Egypt CI
 
 on:
   push:
-    branches: [ main, master, "feature/**" ]
+    branches: [ main, master, "feature/**", "fix/**", "production-readiness/**" ]
   pull_request:
     branches: [ main, master ]
 
