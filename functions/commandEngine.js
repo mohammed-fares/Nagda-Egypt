@@ -206,6 +206,14 @@ function canTransitionWorkflow(fromStatus, toStatus) {
   return Boolean(allowed && allowed.has(to));
 }
 
+function approvalGateAllowsTransition(currentStatus, nextStatus, approvalStatuses) {
+  if (String(currentStatus || "").toUpperCase() !== "WAITING_APPROVAL") return true;
+  if (String(nextStatus || "").toUpperCase() === "CANCELLED") return true;
+  return Array.isArray(approvalStatuses) &&
+    approvalStatuses.length > 0 &&
+    approvalStatuses.every((status) => String(status || "").toUpperCase() === "APPROVED");
+}
+
 function isSafeDeviceCommand(commandType) {
   return SAFE_DEVICE_COMMANDS.has(String(commandType || "").toUpperCase());
 }
@@ -225,6 +233,7 @@ module.exports = {
   SOCIAL_PLATFORMS,
   analyzeArabicCommand,
   canTransitionWorkflow,
+  approvalGateAllowsTransition,
   isSafeDeviceCommand,
   isOwnerRole,
 };
