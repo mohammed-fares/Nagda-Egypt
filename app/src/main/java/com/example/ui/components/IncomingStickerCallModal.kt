@@ -133,11 +133,9 @@ fun IncomingStickerCallModal(
                         .background(MonoWhite.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DirectionsCar,
-                        contentDescription = null,
-                        tint = MonoWhite,
-                        modifier = Modifier.size(54.dp)
+                    NagdaLogo(
+                        size = 64.dp,
+                        isDarkSurface = true
                     )
                 }
 

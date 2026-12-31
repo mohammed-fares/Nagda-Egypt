@@ -170,6 +170,10 @@ fun SmartDiagnosisScreen(
                                 contentDescription = "رجوع"
                             )
                         }
+                        NagdaLogo(
+                            size = 30.dp,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "نجدة مصر - شاشة تشخيص المشكلة الذكي",

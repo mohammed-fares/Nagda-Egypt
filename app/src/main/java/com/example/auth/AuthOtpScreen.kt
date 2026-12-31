@@ -77,6 +77,7 @@ import com.example.BuildConfig
 import com.example.core.BilingualInput
 import com.example.data.AppEdition
 import com.example.data.NagdaFunctionsClient
+import com.example.ui.components.NagdaLogo
 import java.security.SecureRandom
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorderLight
@@ -400,6 +401,11 @@ fun AuthOtpScreen(
                                 tint = MonoBlack
                             )
                         }
+                        NagdaLogo(
+                            size = 32.dp,
+                            isDarkSurface = false,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
                         Text(
                             text = when {
                                 isOtpStep -> if (isEnglish) "Verify WhatsApp Code" else "تأكيد رمز واتساب"

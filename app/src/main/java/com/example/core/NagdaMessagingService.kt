@@ -235,25 +235,57 @@ class NagdaMessagingService : FirebaseMessagingService() {
         private const val HARD_FAIL_BACKOFF_MS = 24L * 60L * 60L * 1000L // 24 hours
 
         private fun isEmulatorDevice(): Boolean {
-            return (Build.FINGERPRINT.startsWith("generic")
-                || Build.FINGERPRINT.startsWith("unknown")
-                || Build.MODEL.contains("google_sdk")
-                || Build.MODEL.contains("Emulator")
-                || Build.MODEL.contains("Android SDK built for")
-                || Build.MANUFACTURER.contains("Genymotion")
-                || (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic"))
-                || Build.PRODUCT.contains("sdk_gphone")
-                || Build.PRODUCT == "google_sdk"
-                || Build.HARDWARE.contains("goldfish")
-                || Build.HARDWARE.contains("ranchu"))
+            val fingerprint = Build.FINGERPRINT.orEmpty().lowercase()
+            val model = Build.MODEL.orEmpty().lowercase()
+            val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+            val brand = Build.BRAND.orEmpty().lowercase()
+            val device = Build.DEVICE.orEmpty().lowercase()
+            val product = Build.PRODUCT.orEmpty().lowercase()
+            val hardware = Build.HARDWARE.orEmpty().lowercase()
+            val board = Build.BOARD.orEmpty().lowercase()
+
+            return (fingerprint.startsWith("generic")
+                || fingerprint.startsWith("unknown")
+                || fingerprint.contains("test-keys") && (hardware.contains("cutf") || product.contains("cf_"))
+                || model.contains("google_sdk")
+                || model.contains("emulator")
+                || model.contains("android sdk built for")
+                || model.contains("cuttlefish")
+                || model.contains("gphone")
+                || manufacturer.contains("genymotion")
+                || manufacturer.contains("unknown")
+                || (brand.startsWith("generic") && device.startsWith("generic"))
+                || product.contains("sdk_gphone")
+                || product.contains("aosp_cf")
+                || product.contains("cf_x86")
+                || product.contains("vbox")
+                || product == "google_sdk"
+                || hardware.contains("goldfish")
+                || hardware.contains("ranchu")
+                || hardware.contains("cutf")
+                || hardware.contains("vsoc")
+                || board.contains("goldfish")
+                || board.contains("cutf"))
+        }
+
+        private fun isTooManyRegistrations(throwable: Throwable): Boolean {
+            var cur: Throwable? = throwable
+            while (cur != null) {
+                if (cur.message.orEmpty().contains("TOO_MANY_REGISTRATIONS", ignoreCase = true)) {
+                    return true
+                }
+                cur = cur.cause
+            }
+            return false
         }
 
         suspend fun syncCurrentFcmToken(context: Context, role: String = "CUSTOMER") {
+            // Shared cloud emulators (including Cuttlefish/gphone) hit Google Play Services'
+            // TOO_MANY_REGISTRATIONS quota. Never touch FirebaseMessaging.getInstance() on debug
+            // emulators; keep full real FCM registration enabled on physical devices & release builds.
+            if (BuildConfig.DEBUG && isEmulatorDevice()) return
             val user = Firebase.auth.currentUser ?: return
             if (!canPostNotifications(context)) return
-            // Shared cloud emulators hit Google Play Services' TOO_MANY_REGISTRATIONS quota.
-            // Keep full real FCM registration enabled on physical Android devices and release builds.
-            if (BuildConfig.DEBUG && isEmulatorDevice()) return
 
             val prefs = context.applicationContext.getSharedPreferences(FCM_PREFS, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
@@ -277,14 +309,8 @@ class NagdaMessagingService : FirebaseMessagingService() {
                     .putLong(KEY_LAST_SYNC_MS, now)
                     .apply()
             } catch (e: Exception) {
-                val msg = e.message.orEmpty()
-                if (msg.contains("TOO_MANY_REGISTRATIONS", ignoreCase = true)) {
+                if (isTooManyRegistrations(e)) {
                     prefs.edit().putLong(KEY_BACKOFF_UNTIL_MS, now + HARD_FAIL_BACKOFF_MS).apply()
-                    try {
-                        FirebaseMessaging.getInstance().isAutoInitEnabled = false
-                    } catch (_: Exception) {
-                        // Ignore cleanup error
-                    }
                 }
             }
         }

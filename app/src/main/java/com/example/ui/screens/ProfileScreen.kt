@@ -98,6 +98,7 @@ import com.example.data.VehiclePrivacyStore
 import com.example.ui.components.AccountSupportLegalCard
 import com.example.ui.components.CarStickerGeneratorDialog
 import com.example.ui.components.IncomingStickerCallModal
+import com.example.ui.components.NagdaLogo
 import com.example.ui.components.PublicCarContactScreen
 import com.example.ui.components.ReferralRewardsCard
 import com.example.ui.components.UniversalPaymentMethodsCard
@@ -281,12 +282,18 @@ fun ProfileScreen(
                                 }
                             }
                             Column {
-                                Text(
-                                    text = draft.fullName.ifBlank { userDisplayName },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MonoWhite,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    NagdaLogo(size = 24.dp, isDarkSurface = true)
+                                    Text(
+                                        text = draft.fullName.ifBlank { userDisplayName },
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MonoWhite,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                                 Text(
                                     text = "${edition.titleAr} • ${if (isGuestMode) "محلي على الجهاز" else "سحابي موثّق"}",
                                     style = MaterialTheme.typography.bodySmall,

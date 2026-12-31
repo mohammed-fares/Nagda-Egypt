@@ -260,6 +260,103 @@ function createSlaWorkflowHandlers({
   });
 
   /**
+   * 3b. Customer grants the assigned technician 5 extra minutes (max 3 times) after contact.
+   *     Does NOT cancel the ticket or apply penalties automatically.
+   */
+  const MAX_CUSTOMER_EXTENSIONS = 3;
+  const CUSTOMER_EXTENSION_MS = 5 * 60_000;
+  const CUSTOMER_EXTENDABLE_STATUSES = new Set([
+    "ASSIGNED",
+    "ACCEPTED",
+    "TECHNICIAN_ASSIGNED",
+    "TECHNICIAN_ACCEPTED",
+    "TECHNICIAN_EN_ROUTE",
+    "WAITING_FOR_CUSTOMER",
+  ]);
+
+  const customerExtendArrivalBy5Min = onCall(async (request) => {
+    const auth = assertSignedIn(request);
+    const { ticketId, reason = "منح العميل 5 دقائق إضافية بناءً على تواصل الفني" } = request.data || {};
+    if (!isValidId(ticketId)) throw new HttpsError("invalid-argument", "Invalid ticketId.");
+
+    const ticketRef = db().collection("sos_tickets").doc(ticketId);
+    const nowMs = Date.now();
+    const safeReason = String(reason || "منح العميل 5 دقائق إضافية").trim().slice(0, 200);
+
+    const res = await db().runTransaction(async (tx) => {
+      const snap = await tx.get(ticketRef);
+      if (!snap.exists) throw new HttpsError("not-found", "SOS ticket not found.");
+      const ticket = snap.data() || {};
+      if (ticket.ownerUid !== auth.uid) {
+        throw new HttpsError("permission-denied", "Only the customer who owns this ticket may grant extra arrival time.");
+      }
+      if (ticket.sla?.arrivalVerified === true) {
+        throw new HttpsError("failed-precondition", "Arrival already verified; cannot extend arrival time.");
+      }
+      const status = String(ticket.status || "").toUpperCase();
+      if (!CUSTOMER_EXTENDABLE_STATUSES.has(status)) {
+        throw new HttpsError("failed-precondition", `Cannot extend arrival time while ticket status is ${status}.`);
+      }
+      const usedCount = Number(ticket.sla?.customerExtensionCount || 0);
+      if (usedCount >= MAX_CUSTOMER_EXTENSIONS) {
+        throw new HttpsError("resource-exhausted", "تم استخدام الحد الأقصى للتمديد من العميل (3 مرات).");
+      }
+
+      const previousDeadlineMs = Math.max(nowMs, Number(ticket.sla?.arrivalDeadlineMs || ticket.sla?.estimatedArrivalAtMs || nowMs));
+      const newDeadlineMs = previousDeadlineMs + CUSTOMER_EXTENSION_MS;
+      const newCount = usedCount + 1;
+      const extEntry = {
+        extendedByUid: auth.uid,
+        extendedByRole: "CUSTOMER",
+        addedMinutes: 5,
+        previousDeadlineMs,
+        newDeadlineMs,
+        reason: safeReason,
+        extendedAtIso: new Date(nowMs).toISOString(),
+      };
+
+      tx.update(ticketRef, {
+        "sla.arrivalDeadlineMs": newDeadlineMs,
+        "sla.estimatedArrivalAtMs": newDeadlineMs,
+        "sla.arrivalDeadlineIso": new Date(newDeadlineMs).toISOString(),
+        "sla.customerExtensionCount": newCount,
+        "sla.activeExtension": true,
+        "sla.extendedUntilMs": newDeadlineMs,
+        "sla.extensions": FieldValue.arrayUnion(extEntry),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      await writeAuditLog(tx, {
+        actorUid: auth.uid,
+        actorRole: getCallerRole(auth),
+        action: "CUSTOMER_GRANTED_5MIN_EXTENSION",
+        targetPath: `sos_tickets/${ticketId}`,
+        metadata: { addedMinutes: 5, newCount, maxAllowed: MAX_CUSTOMER_EXTENSIONS, newDeadlineMs },
+      });
+
+      return {
+        technicianUid: ticket.assignedTechUid || null,
+        newDeadlineMs,
+        newDeadlineIso: new Date(newDeadlineMs).toISOString(),
+        customerExtensionCount: newCount,
+        remainingExtensions: MAX_CUSTOMER_EXTENSIONS - newCount,
+      };
+    });
+
+    if (res.technicianUid) {
+      await sendSafeNotification({
+        targetUid: res.technicianUid,
+        title: "العميل منحك 5 دقائق إضافية",
+        body: "تم تمديد وقت الوصول 5 دقائق بموافقة العميل. يرجى التوجه للموقع بأمان وسرعة.",
+        category: "SLA",
+        ticketId,
+      }).catch(() => null);
+    }
+
+    return { ok: true, ticketId, addedMinutes: 5, ...res };
+  });
+
+  /**
    * 4. Atomic penalty-free customer cancellation after deadline expires.
    *    Resolves race conditions with QR arrival verification inside a single Firestore transaction.
    */
@@ -842,6 +939,7 @@ function createSlaWorkflowHandlers({
     checkActiveSosGuard,
     reportTechnicianDelay,
     extendSosArrivalDeadline,
+    customerExtendArrivalBy5Min,
     cancelSosAfterDeadline,
     submitLateArrivalExcuse,
     decideLateArrivalIncident,

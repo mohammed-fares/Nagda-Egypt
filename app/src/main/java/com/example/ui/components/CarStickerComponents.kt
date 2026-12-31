@@ -156,7 +156,7 @@ fun NagdaCarStickerPreview(
                                 )
                             }
 
-                            // Centered Matte-Black Logo ("ن" + red "+") inside white halo
+                            // Centered official white-arc logo inside matte-black halo
                             Surface(
                                 color = MonoWhite,
                                 shape = RoundedCornerShape(12.dp),
@@ -170,23 +170,9 @@ fun NagdaCarStickerPreview(
                                         .background(MonoBlack),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = "ن",
-                                        fontFamily = CairoFontFamily,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 24.sp,
-                                        color = MonoWhite,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                    Text(
-                                        text = "+",
-                                        fontFamily = CairoFontFamily,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
-                                        color = EmergencyRed,
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = 0.dp)
+                                    NagdaLogo(
+                                        size = 34.dp,
+                                        isDarkSurface = true
                                     )
                                 }
                             }

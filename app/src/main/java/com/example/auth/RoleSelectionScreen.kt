@@ -116,7 +116,10 @@ fun RoleSelectionScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    NagdaLogo(size = 86.dp, goldRim = true)
+                    NagdaLogo(
+                        size = 92.dp,
+                        isDarkSurface = false
+                    )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "نجدة مصر",

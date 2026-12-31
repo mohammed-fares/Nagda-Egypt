@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.data.AppEdition
 import com.example.ui.components.EditionOptionCard
+import com.example.ui.components.NagdaLogo
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoWhite
 
@@ -149,20 +150,10 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DirectionsCar,
-                        contentDescription = "شعار نجدة إيجيبت",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
+                NagdaLogo(
+                    size = 76.dp,
+                    isDarkSurface = isDarkMono
+                )
 
                 Text(
                     text = if (isEnglish) "Nagda Egypt" else "نجدة إيجيبت",

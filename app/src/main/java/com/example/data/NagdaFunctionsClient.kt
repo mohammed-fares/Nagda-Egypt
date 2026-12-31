@@ -186,6 +186,17 @@ class NagdaFunctionsClient(
         )
     )
 
+    suspend fun customerExtendArrivalBy5Min(
+        ticketId: String,
+        reason: String = "منح العميل 5 دقائق إضافية بناءً على تواصل الفني"
+    ): Result<Map<*, *>> = callMap(
+        name = "customerExtendArrivalBy5Min",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "reason" to reason.take(200)
+        )
+    )
+
     suspend fun cancelSosAfterDeadline(
         ticketId: String,
         reason: String = "TECHNICIAN_DEADLINE_EXPIRED"

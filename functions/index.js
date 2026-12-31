@@ -916,6 +916,7 @@ const slaWorkflowHandlers = createSlaWorkflowHandlers({
 exports.checkActiveSosGuard = slaWorkflowHandlers.checkActiveSosGuard;
 exports.reportTechnicianDelay = slaWorkflowHandlers.reportTechnicianDelay;
 exports.extendSosArrivalDeadline = slaWorkflowHandlers.extendSosArrivalDeadline;
+exports.customerExtendArrivalBy5Min = slaWorkflowHandlers.customerExtendArrivalBy5Min;
 exports.cancelSosAfterDeadline = slaWorkflowHandlers.cancelSosAfterDeadline;
 exports.submitLateArrivalExcuse = slaWorkflowHandlers.submitLateArrivalExcuse;
 exports.decideLateArrivalIncident = slaWorkflowHandlers.decideLateArrivalIncident;

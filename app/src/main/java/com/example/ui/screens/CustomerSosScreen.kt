@@ -60,8 +60,12 @@ import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.MoreTime
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -129,7 +134,9 @@ import com.example.ui.components.CustomerSearchCountdownScreen
 import com.example.ui.components.DiagnosisPrepBriefCard
 import com.example.ui.components.HoldToSosButton
 import com.example.ui.components.LiveRouteTrackingCanvas
+import com.example.ui.components.LiveTrackingMapView
 import com.example.ui.components.MaskedCallSheet
+import com.example.ui.components.NagdaLogo
 import com.example.ui.components.ObdScannerBottomSheet
 import com.example.ui.components.ProtectedChatSheet
 import com.example.ui.components.PublicCarContactScreen
@@ -228,9 +235,16 @@ fun CustomerSosScreen(
             it.statusEnum == SosStatus.ARRIVED ||
             it.statusEnum == SosStatus.IN_PROGRESS
     }
+    val hasActiveSos = activeTicket != null || searchingTicket != null || waitingTicket != null
     val latestCompleted = sosRequests.firstOrNull { it.statusEnum == SosStatus.COMPLETED }
     val latestInvoice = remember(invoices, latestCompleted?.id) {
         latestCompleted?.let { done -> invoices.firstOrNull { it.ticketId == done.id } }
+    }
+
+    LaunchedEffect(hasActiveSos) {
+        if (hasActiveSos) {
+            showSmartDiagnosis = false
+        }
     }
 
     LaunchedEffect(searchingTicket?.id) {
@@ -404,8 +418,8 @@ fun CustomerSosScreen(
         return
     }
 
-    // Full-screen Step 1 of 2 Smart Diagnosis Screen (Image 3) triggered from Hold-to-SOS button
-    if (showSmartDiagnosis) {
+    // Full-screen Step 1 of 2 Smart Diagnosis Screen (strictly blocked while an active SOS exists)
+    if (showSmartDiagnosis && !hasActiveSos) {
         SmartDiagnosisScreen(
             activeVehicleLabel = activeVehicleLabel,
             selectedFault = selectedFault,
@@ -574,23 +588,58 @@ fun CustomerSosScreen(
             }
         }
 
-        // Giant Concentric Hold-to-SOS Centerpiece over subtle Cairo street grid (Images 1 & 4)
-        item {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(276.dp)
-                    .clip(RoundedCornerShape(24.dp))
-            ) {
-                CairoStreetMapCanvas(
-                    modifier = Modifier.fillMaxSize(),
-                    subtleAlpha = 0.55f
-                )
-                HoldToSosButton(
-                    onTriggerSos = { showSmartDiagnosis = true },
-                    buttonSize = 176.dp
-                )
+        // Hide Hold-to-SOS centerpiece completely while an active SOS operation is in progress
+        if (!hasActiveSos) {
+            item {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(276.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                ) {
+                    CairoStreetMapCanvas(
+                        modifier = Modifier.fillMaxSize(),
+                        subtleAlpha = 0.55f
+                    )
+                    HoldToSosButton(
+                        onTriggerSos = { showSmartDiagnosis = true },
+                        buttonSize = 176.dp
+                    )
+                }
+            }
+        } else {
+            // Clear active-operation lock banner explaining new SOS requests are hidden until completion
+            item {
+                Surface(
+                    color = MonoBlack,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.2.dp, PremiumGold.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("active_sos_exclusive_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        NagdaLogo(size = 32.dp, isDarkSurface = true)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "عملية الإغاثة الحالية قيد المتابعة",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MonoWhite,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "تم إخفاء خيارات طلب استغاثة أو تشخيص جديد تلقائياً لحين انتهاء العملية الحالية بأمان.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MonoWhite.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -669,14 +718,17 @@ fun CustomerSosScreen(
             }
         }
 
-        // Active Dispatch Live Tracking Card (Image 2 Style)
+        // Active Dispatch Live Tracking Card with Real Interactive Map, Live Countdown & +5 Min Grace
         if (activeTicket != null) {
             item {
                 ActiveSosTrackingCard(
                     ticket = activeTicket,
+                    fallbackLat = effectiveLat,
+                    fallbackLng = effectiveLng,
                     onCallClick = { showCallSheet = true },
                     onChatClick = { chatForRequestId = activeTicket.id },
                     onEscalateClick = { onEscalateDelay(activeTicket) },
+                    onNotify = onNotify,
                     onOpenMapClick = {
                         val lat = activeTicket.latitude ?: effectiveLat
                         val lng = activeTicket.longitude ?: effectiveLng
@@ -785,52 +837,54 @@ fun CustomerSosScreen(
             }
         }
 
-        // Quick Fault Chips Row (Image 1)
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QUICK_FAULTS.forEach { item ->
-                    val isSelected = selectedFault == item.label
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            selectedFault = item.label
-                            showSmartDiagnosis = true
-                        },
-                        leadingIcon = {
-                            Icon(item.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        label = { Text(item.label, fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MonoBlack,
-                            selectedLabelColor = MonoWhite,
-                            selectedLeadingIconColor = MonoWhite
-                        ),
-                        modifier = Modifier.testTag("fault_chip_${item.label}")
-                    )
+        // Strictly hide new SOS / diagnosis triggers while an active SOS operation exists
+        if (!hasActiveSos) {
+            // Quick Fault Chips Row (Image 1)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QUICK_FAULTS.forEach { item ->
+                        val isSelected = selectedFault == item.label
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedFault = item.label
+                                showSmartDiagnosis = true
+                            },
+                            leadingIcon = {
+                                Icon(item.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            label = { Text(item.label, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MonoBlack,
+                                selectedLabelColor = MonoWhite,
+                                selectedLeadingIconColor = MonoWhite
+                            ),
+                            modifier = Modifier.testTag("fault_chip_${item.label}")
+                        )
+                    }
                 }
             }
-        }
 
-        // Nearest Landmark input right beneath chips (Image 1)
-        item {
-            OutlinedTextField(
-                value = landmarkText,
-                onValueChange = { landmarkText = it },
-                label = { Text("أقرب علامة مميزة أو محور مروري (عربي / English)") },
-                placeholder = { Text("مثال: أمام سيتي ستارز / City Stars") },
-                singleLine = true,
-                keyboardOptions = BilingualInput.textOptions(),
-                modifier = Modifier.fillMaxWidth().testTag("landmark_input")
-            )
-        }
+            // Nearest Landmark input right beneath chips (Image 1)
+            item {
+                OutlinedTextField(
+                    value = landmarkText,
+                    onValueChange = { landmarkText = it },
+                    label = { Text("أقرب علامة مميزة أو محور مروري (عربي / English)") },
+                    placeholder = { Text("مثال: أمام سيتي ستارز / City Stars") },
+                    singleLine = true,
+                    keyboardOptions = BilingualInput.textOptions(),
+                    modifier = Modifier.fillMaxWidth().testTag("landmark_input")
+                )
+            }
 
-        // Detailed Multi-Modal Request Form (kept expandable/below fold so home stays ultra-clean like Image 1)
-        item {
+            // Detailed Multi-Modal Request Form (kept expandable/below fold so home stays ultra-clean like Image 1)
+            item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(22.dp),
@@ -1146,6 +1200,7 @@ fun CustomerSosScreen(
                 }
             }
         }
+        }
 
         // Latest Completed Warranty Invoice
         if (latestCompleted != null) {
@@ -1225,9 +1280,12 @@ fun CustomerSosScreen(
 @Composable
 private fun ActiveSosTrackingCard(
     ticket: SosRequest,
+    fallbackLat: Double,
+    fallbackLng: Double,
     onCallClick: () -> Unit,
     onChatClick: () -> Unit,
     onEscalateClick: () -> Unit,
+    onNotify: (String) -> Unit,
     onOpenMapClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1243,72 +1301,159 @@ private fun ActiveSosTrackingCard(
         AppConfigStore(context).averageRatingFor("CUSTOMER_TO_TECH", 4.9)
     }
     val isArrived = ticket.statusEnum == SosStatus.ARRIVED || ticket.statusEnum == SosStatus.IN_PROGRESS
-    val etaMin = (ticket.assignedTechEtaMin ?: ticket.slaDeadlineMinutes).toInt()
+    val initialEtaMin = (ticket.assignedTechEtaMin ?: ticket.slaDeadlineMinutes).toInt().coerceAtLeast(1)
     var showFullDetails by remember(ticket.id) { mutableStateOf(false) }
+
+    // Live authoritative/local countdown deadline state for technician arrival
+    val initialAssignedAtMs = remember(ticket.id) {
+        val tsMs = ticket.updatedAt?.toDate()?.time ?: ticket.createdAt?.toDate()?.time
+        val now = System.currentTimeMillis()
+        if (tsMs != null && tsMs <= now && (now - tsMs) < initialEtaMin * 60_000L * 2) tsMs else now
+    }
+    var arrivalDeadlineMs by remember(ticket.id, initialEtaMin) {
+        mutableLongStateOf(initialAssignedAtMs + initialEtaMin * 60_000L)
+    }
+    var totalDurationMs by remember(ticket.id, initialEtaMin) {
+        mutableLongStateOf(initialEtaMin * 60_000L)
+    }
+    var customerExtensionsUsed by remember(ticket.id) { mutableIntStateOf(0) }
+    var extendingInFlight by remember(ticket.id) { mutableStateOf(false) }
+    var nowMs by remember(ticket.id) { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(ticket.id, isArrived, arrivalDeadlineMs) {
+        while (!isArrived) {
+            nowMs = System.currentTimeMillis()
+            if (nowMs >= arrivalDeadlineMs) break
+            delay(1000L)
+        }
+        nowMs = System.currentTimeMillis()
+    }
+
+    val remainingMs = (arrivalDeadlineMs - nowMs).coerceAtLeast(0L)
+    val remainingSec = (remainingMs / 1000L).toInt()
+    val remMinPart = remainingSec / 60
+    val remSecPart = remainingSec % 60
+    val countdownLabel = "%02d:%02d".format(remMinPart, remSecPart)
+    val isOverdue = !isArrived && (remainingSec <= 0 || ticket.delayedFlag)
+    val isNearDeadline = !isArrived && !isOverdue && remainingSec <= 120
+    val elapsedFraction = if (isArrived) {
+        1f
+    } else {
+        (1f - (remainingMs.toFloat() / totalDurationMs.coerceAtLeast(1L).toFloat())).coerceIn(0.08f, 0.96f)
+    }
+
+    val customerLat = ticket.latitude ?: fallbackLat
+    val customerLng = ticket.longitude ?: fallbackLng
+    val startTechLat = customerLat - 0.018
+    val startTechLng = customerLng - 0.022
+    val techLat = startTechLat + (customerLat - startTechLat) * elapsedFraction.toDouble()
+    val techLng = startTechLng + (customerLng - startTechLng) * elapsedFraction.toDouble()
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("active_sos_tracking_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top Map Preview with Emerald Route Polyline & Floating Status Pill (Image 2)
-            Box(
+            // Real Interactive OpenStreetMap + Leaflet Live Tracking Map with Moving Technician & Route
+            LiveTrackingMapView(
+                customerLat = customerLat,
+                customerLng = customerLng,
+                technicianLat = techLat,
+                technicianLng = techLng,
+                statusBadgeText = when {
+                    isArrived -> "تم وصول الفني لموقعك ✓"
+                    isOverdue -> "انتهى وقت الوصول المحدد • $countdownLabel"
+                    else -> "الفني في الطريق إليك • متبقي $countdownLabel"
+                },
+                isDelayed = isOverdue,
+                isArrived = isArrived,
+                routeProgress = elapsedFraction,
+                onOpenExternalMaps = onOpenMapClick,
+                isRouteSimulated = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            ) {
-                CairoStreetMapCanvas(
-                    modifier = Modifier.fillMaxSize(),
-                    showRoute = true,
-                    routeProgress = if (isArrived) 1f else 0.56f,
-                    routeColor = RouteEmerald
-                )
+                    .height(256.dp)
+            )
 
+            // Prominent Live Arrival Countdown Banner
+            if (!isArrived) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                    shape = RoundedCornerShape(50.dp),
-                    shadowElevation = 4.dp,
+                    color = when {
+                        isOverdue -> MaterialTheme.colorScheme.errorContainer
+                        isNearDeadline -> PremiumGoldSoft
+                        else -> MonoBlack
+                    },
+                    shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp, start = 12.dp, end = 12.dp)
+                        .fillMaxWidth()
+                        .testTag("arrival_countdown_banner")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = null,
+                                    tint = when {
+                                        isOverdue -> EmergencyRed
+                                        isNearDeadline -> PremiumGoldDark
+                                        else -> PremiumGold
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isOverdue -> "انتهى الوقت المحدد لوصول الفني"
+                                        isNearDeadline -> "الفني على وشك الوصول (متبقي أقل من دقيقتين)"
+                                        else -> "العد التنازلي لوصول الفني إليك"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = when {
+                                        isOverdue -> MaterialTheme.colorScheme.onErrorContainer
+                                        isNearDeadline -> MonoBlack
+                                        else -> MonoWhite
+                                    }
+                                )
+                            }
+                            Text(
+                                text = countdownLabel,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = when {
+                                    isOverdue -> EmergencyRed
+                                    isNearDeadline -> PremiumGoldDark
+                                    else -> PremiumGold
+                                },
+                                modifier = Modifier.testTag("arrival_countdown_digits")
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { if (isOverdue) 1f else elapsedFraction },
+                            color = when {
+                                isOverdue -> EmergencyRed
+                                isNearDeadline -> PremiumGoldDark
+                                else -> RouteEmerald
+                            },
+                            trackColor = if (isOverdue || isNearDeadline) MonoBlack.copy(alpha = 0.14f) else MonoWhite.copy(alpha = 0.22f),
                             modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (ticket.delayedFlag) EmergencyRed else RouteEmerald)
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50.dp))
                         )
-                        Text(
-                            text = if (isArrived) "تم وصول الفني لموقعك" else "الفني في الطريق إليك • $etaMin دقائق",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                }
-
-                // Floating Open Map FAB
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = CircleShape,
-                    shadowElevation = 4.dp,
-                    onClick = onOpenMapClick,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
-                        .size(48.dp)
-                        .testTag("active_open_map_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Map, contentDescription = "فتح خرائط Google", tint = MonoBlack, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -1557,13 +1702,58 @@ private fun ActiveSosTrackingCard(
                     }
                 }
 
-                // SLA Delay Support (non-cancelling) & Penalty-Free Cancellation Controls
+                // SLA Delay Support, Customer +5 Min Grace Extension & Penalty-Free Cancellation Controls
                 val slaScope = rememberCoroutineScope()
                 if (!isArrived) {
+                    val remainingExtensions = (3 - customerExtensionsUsed).coerceAtLeast(0)
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Customer "+5 Minutes" Grace Extension button (after technician calls asking for 5 extra mins)
+                        if (isOverdue || isNearDeadline || customerExtensionsUsed > 0) {
+                            Button(
+                                onClick = {
+                                    if (remainingExtensions <= 0 || extendingInFlight) return@Button
+                                    extendingInFlight = true
+                                    val base = maxOf(System.currentTimeMillis(), arrivalDeadlineMs)
+                                    val nextDeadline = base + 5 * 60_000L
+                                    arrivalDeadlineMs = nextDeadline
+                                    totalDurationMs = maxOf(totalDurationMs, 5 * 60_000L)
+                                    nowMs = System.currentTimeMillis()
+                                    customerExtensionsUsed += 1
+                                    onNotify("تم منح الفني 5 دقائق إضافية ✓ (المتبقي من التمديدات: ${3 - customerExtensionsUsed})")
+                                    slaScope.launch {
+                                        com.example.data.NagdaFunctionsClient().customerExtendArrivalBy5Min(
+                                            ticketId = ticket.id
+                                        )
+                                        extendingInFlight = false
+                                    }
+                                },
+                                enabled = remainingExtensions > 0 && !extendingInFlight,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RouteEmerald,
+                                    contentColor = MonoWhite
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("customer_grant_5min_button")
+                            ) {
+                                Icon(Icons.Rounded.MoreTime, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (remainingExtensions > 0) {
+                                        "منح الفني 5 دقائق إضافية ($remainingExtensions متبقية)"
+                                    } else {
+                                        "تم استخدام الحد الأقصى للتمديد (3 مرات)"
+                                    },
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = {
                                 slaScope.launch {
@@ -1590,7 +1780,7 @@ private fun ActiveSosTrackingCard(
                             )
                         }
 
-                        if (ticket.delayedFlag) {
+                        if (isOverdue) {
                             OutlinedButton(
                                 onClick = {
                                     slaScope.launch {

@@ -193,3 +193,35 @@ test("WhatsApp-only OTP rejects SMS/Email channels, hashes codes with scrypt, an
   assert.equal(checkWhatsAppOtpRateLimit({ lastSentAtMs: now - 30_000, cooldownSec: 60, nowMs: now }).ok, false);
   assert.equal(checkWhatsAppOtpRateLimit({ lastSentAtMs: now - 65_000, cooldownSec: 60, nowMs: now }).ok, true);
 });
+
+test("Customer +5 minute grace extension shifts arrival deadline deterministically and blocks cancel during extension", () => {
+  const base = 1_700_000_000_000;
+  const sla = computeArrivalDeadline({ assignedAtMs: base, etaMinutes: 15, gracePeriodMinutes: 0 });
+  // After initial 15 minutes expire, customer grants +5 minutes
+  const extendedDeadlineMs = sla.arrivalDeadlineMs + 5 * 60_000;
+  const extendedTicket = {
+    status: "ACCEPTED",
+    sla: {
+      ...sla,
+      arrivalDeadlineMs: extendedDeadlineMs,
+      estimatedArrivalAtMs: extendedDeadlineMs,
+      customerExtensionCount: 1,
+      activeExtension: true,
+      extendedUntilMs: extendedDeadlineMs,
+      arrivalVerified: false,
+    },
+  };
+  const duringExtension = evaluateCustomerDelayState({
+    ticket: extendedTicket,
+    nowMs: base + 18 * 60_000,
+  });
+  assert.equal(duringExtension.cancelEligible, false);
+  assert.equal(duringExtension.cancelBlockReason, "ADMIN_EXTENSION_ACTIVE");
+
+  const afterExtension = evaluateCustomerDelayState({
+    ticket: { ...extendedTicket, sla: { ...extendedTicket.sla, activeExtension: false } },
+    nowMs: base + 21 * 60_000,
+  });
+  assert.equal(afterExtension.cancelEligible, true);
+});
+

@@ -221,6 +221,7 @@ fun ActiveEditionTopBar(
                 ) {
                     NagdaLogo(
                         size = 34.dp,
+                        isDarkSurface = isDarkMono,
                         goldRim = edition == AppEdition.ADMIN,
                         badgeBorderColor = MaterialTheme.colorScheme.surface
                     )
