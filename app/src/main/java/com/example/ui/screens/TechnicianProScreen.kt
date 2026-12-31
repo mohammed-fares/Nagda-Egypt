@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -936,6 +938,64 @@ fun TechnicianProScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("OTP")
                                 }
+                            }
+                            var showExcuseDialog by remember(ticket.id) { mutableStateOf(false) }
+                            var excuseDesc by remember(ticket.id) { mutableStateOf("") }
+                            val excuseScope = rememberCoroutineScope()
+                            OutlinedButton(
+                                onClick = { showExcuseDialog = true },
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("submit_excuse_button_${ticket.id}")
+                            ) {
+                                Text("تقديم عذر طارئ للإدارة (تحت المراجعة)")
+                            }
+                            if (showExcuseDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showExcuseDialog = false },
+                                    title = { Text("تقديم عذر تأخر طارئ") },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("تقديم العذر لا يُلغي الغرامة تلقائياً؛ يخضع لمراجعة الإدارة.")
+                                            OutlinedTextField(
+                                                value = excuseDesc,
+                                                onValueChange = { excuseDesc = it.take(500) },
+                                                label = { Text("اشرح الظرف الطارئ (10 أحرف على الأقل)") },
+                                                minLines = 2
+                                            )
+                                        }
+                                    },
+                                    confirmButton = {
+                                        Button(
+                                            onClick = {
+                                                val desc = excuseDesc.trim()
+                                                if (desc.length < 10) {
+                                                    onNotify("يرجى كتابة شرح مفصل لا يقل عن 10 أحرف.")
+                                                    return@Button
+                                                }
+                                                showExcuseDialog = false
+                                                excuseScope.launch {
+                                                    val res = com.example.data.NagdaFunctionsClient().submitLateArrivalExcuse(
+                                                        ticketId = ticket.id,
+                                                        reasonCode = "SERIOUS_TRAFFIC_INCIDENT",
+                                                        description = desc
+                                                    )
+                                                    res.onSuccess {
+                                                        onNotify("تم إرسال العذر الطارئ للإدارة للمراجعة.")
+                                                    }.onFailure { err ->
+                                                        onNotify(err.localizedMessage ?: "تعذر إرسال العذر الطارئ حالياً.")
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("confirm_submit_excuse_button")
+                                        ) {
+                                            Text("إرسال للمراجعة")
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showExcuseDialog = false }) {
+                                            Text("إغلاق")
+                                        }
+                                    }
+                                )
                             }
                         } else {
                             Button(

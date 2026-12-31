@@ -61,6 +61,8 @@ import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -853,15 +855,42 @@ fun CustomerSosScreen(
                         )
                     }
 
+                    if (activeTicket != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("duplicate_sos_guard_banner")
+                        ) {
+                            Text(
+                                text = "لديك طلب إغاثة قائم بالفعل. يمكنك متابعة حالة الطلب الحالي، ولن تتمكن من إنشاء تشخيص أو طلب إغاثة جديد حتى انتهاء العملية الحالية.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
                     Button(
-                        onClick = { showSmartDiagnosis = true },
+                        onClick = {
+                            if (activeTicket != null) {
+                                onNotify("لديك طلب إغاثة قائم بالفعل. يمكنك متابعة حالة الطلب الحالي، ولن تتمكن من إنشاء تشخيص أو طلب إغاثة جديد حتى انتهاء العملية الحالية.")
+                            } else {
+                                showSmartDiagnosis = true
+                            }
+                        },
+                        enabled = activeTicket == null,
                         colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_smart_diagnosis_button")
                     ) {
                         Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("فتح شاشة تشخيص المشكلة الذكي (خطوة 1 من 2)", fontWeight = FontWeight.Bold)
+                        Text(
+                            if (activeTicket != null) "الطلب النشط قيد التنفيذ (التشخيص الجديد موقوف)"
+                            else "فتح شاشة تشخيص المشكلة الذكي (خطوة 1 من 2)",
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     OutlinedTextField(
@@ -1019,7 +1048,7 @@ fun CustomerSosScreen(
                             }
                             onRunAiDiagnosis(combined, selectedFault, activeVehicleLabel, selectedPhotoBitmap)
                         },
-                        enabled = diagnosisState !is UiState.Loading,
+                        enabled = diagnosisState !is UiState.Loading && activeTicket == null,
                         colors = ButtonDefaults.buttonColors(containerColor = NagdaNavy),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("ai_diagnose_button")
@@ -1031,7 +1060,10 @@ fun CustomerSosScreen(
                         } else {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RescueAmber, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("تشخيص ذكي وتقدير التكلفة (AI)")
+                            Text(
+                                if (activeTicket != null) "موقوف حتى انتهاء طلب الإغاثة الحالي"
+                                else "تشخيص ذكي وتقدير التكلفة (AI)"
+                            )
                         }
                     }
 
@@ -1522,6 +1554,65 @@ private fun ActiveSosTrackingCard(
                         Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = EmergencyRed, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("غرفة العمليات", color = EmergencyRed, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // SLA Delay Support (non-cancelling) & Penalty-Free Cancellation Controls
+                val slaScope = rememberCoroutineScope()
+                if (!isArrived) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                slaScope.launch {
+                                    com.example.data.NagdaFunctionsClient().reportTechnicianDelay(
+                                        ticketId = ticket.id,
+                                        problemDescription = "تأخر الفني عن الموعد المتوقع للوصول"
+                                    )
+                                }
+                                onEscalateClick()
+                            },
+                            border = BorderStroke(1.2.dp, RescueAmber),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("technician_delayed_support_button")
+                        ) {
+                            Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = RescueAmber, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "تأخر الفني؟ تواصل مع إدارة نجدة مصر",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (ticket.delayedFlag) {
+                            OutlinedButton(
+                                onClick = {
+                                    slaScope.launch {
+                                        com.example.data.NagdaFunctionsClient().cancelSosAfterDeadline(
+                                            ticketId = ticket.id
+                                        )
+                                    }
+                                },
+                                border = BorderStroke(1.2.dp, EmergencyRed),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("cancel_without_penalty_button")
+                            ) {
+                                Text(
+                                    text = "إلغاء الطلب دون خصم",
+                                    color = EmergencyRed,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
 

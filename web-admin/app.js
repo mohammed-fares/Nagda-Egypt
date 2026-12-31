@@ -18,6 +18,7 @@
     "ops",
     "escalations",
     "simulation",
+    "sla",
     "platform",
     "analytics",
     "rbac",
@@ -182,6 +183,7 @@
         fb.fetchCollection("service_escalations", 40).catch(() => []),
         fb.fetchCollection("operations_contact_logs", 30, "attemptTimestamp").catch(() => []),
         fb.fetchCollection("demand_gaps", 30).catch(() => []),
+        fb.callFn("listSlaIncidents").catch(() => null),
       ]);
       state.metrics = metricsRes || null;
       state.platformHealth = healthRes || null;
@@ -198,6 +200,10 @@
       state.serviceEscalations = escalations || [];
       state.opsContactLogs = contactLogs || [];
       state.demandGaps = gaps || [];
+      state.slaIncidents = slaRes?.incidents || [];
+      state.delaySupportCases = slaRes?.delaySupportCases || [];
+      state.customerCompensations = slaRes?.compensations || [];
+      state.technicianPenalties = slaRes?.penalties || [];
       state.socialReadiness = socialRes?.platforms || [];
       state.commandOrders = orders;
       state.workflowTasks = tasks;
@@ -1130,6 +1136,7 @@
       ops: renderOps,
       escalations: () => window.NAGDA_SIM_UI.renderEscalations({ state, isLive, formatTs, statusBadge }),
       simulation: () => window.NAGDA_SIM_UI.renderSimulation({ state, isLive, kpiVal, formatTs, statusBadge }),
+      sla: () => window.NAGDA_SLA_UI.render({ state, isLive, kpiVal, formatTs, statusBadge }),
       platform: () => window.NAGDA_PLATFORM_UI.render({ state, isLive, kpiVal, formatTs, statusBadge }),
       analytics: renderAnalytics,
       rbac: renderRbac,
@@ -1138,6 +1145,9 @@
     const container = document.getElementById("viewContainer");
     container.innerHTML = (views[state.activeSection] || renderOverview)();
     bindSectionEvents();
+    if (state.activeSection === "sla" && window.NAGDA_SLA_UI?.bindEvents) {
+      window.NAGDA_SLA_UI.bindEvents({ fb: window.NAGDA_FIREBASE, showToast, refresh: refreshLiveData });
+    }
   }
 
   document.addEventListener("DOMContentLoaded", async () => {

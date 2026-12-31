@@ -843,5 +843,42 @@ service cloud.firestore {
       allow get, list: if isSupport();
       allow write: if false;
     }
+
+    // --- Operational Reports (Server-generated snapshots via generateOperationalReport) ---
+    match /operational_reports/{reportId} {
+      allow get, list: if isAdmin() || isOps() || isAuditor();
+      allow write: if false;
+    }
+
+    // --- Technician SLA, Late-Arrival Incidents & Support Delay Cases (Server-only writes) ---
+    match /late_arrival_incidents/{incidentId} {
+      allow get, list: if isAdmin() || isOps() || isFinance() || isAuditor() ||
+        (isSignedIn() && existing().technicianUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /delay_support_cases/{caseId} {
+      allow get, list: if isAdmin() || isOps() || isSupport() || isAuditor() ||
+        (isSignedIn() && existing().customerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // --- Separate Penalty & Customer Compensation Ledgers (Immutable, server-only writes) ---
+    match /technician_penalties/{penaltyId} {
+      allow get, list: if isAdmin() || isOps() || isFinance() || isAuditor() ||
+        (isSignedIn() && existing().technicianUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /customer_compensations/{compensationId} {
+      allow get, list: if isAdmin() || isOps() || isFinance() || isAuditor() ||
+        (isSignedIn() && existing().customerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // --- WhatsApp-Only OTP Challenges (Strictly backend-only; zero client read/write!) ---
+    match /whatsapp_otp_challenges/{challengeId} {
+      allow read, write: if false;
+    }
   }
 }

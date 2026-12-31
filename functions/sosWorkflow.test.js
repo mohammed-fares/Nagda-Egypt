@@ -6,6 +6,9 @@ const {
   generateFourDigitOtp,
   isValidOtp,
   canAssignTechnicianToTicket,
+  shouldLockOtpAttempts,
+  computeServerInvoice,
+  resolveServerPaymentAmount,
 } = require("./sosEngine");
 
 test("Anti-fraud chat filter masks Egyptian phone numbers and external links", () => {
@@ -78,3 +81,76 @@ test("Server OTP generator produces valid 4-digit numeric codes only", () => {
   assert.equal(isValidOtp("abcd"), false);
   assert.equal(isValidOtp("12345"), false);
 });
+
+test("OTP brute-force lockout triggers at 5 failed attempts", () => {
+  assert.equal(shouldLockOtpAttempts(0), false);
+  assert.equal(shouldLockOtpAttempts(4), false);
+  assert.equal(shouldLockOtpAttempts(5), true);
+  assert.equal(shouldLockOtpAttempts(6), true);
+});
+
+test("Server invoice computation uses locked VAT rate and rejects invalid amounts", () => {
+  const defaultVat = computeServerInvoice({
+    repairAmountEgp: 500,
+    partsAmountEgp: 350,
+    depositAmountEgp: 150,
+    vatPct: 14,
+  });
+  assert.equal(defaultVat.ok, true);
+  assert.equal(defaultVat.subtotalEgp, 1000);
+  assert.equal(defaultVat.vatPct, 14);
+  assert.equal(defaultVat.vatEgp, 140);
+  assert.equal(defaultVat.totalEgp, 1140);
+
+  const customVat = computeServerInvoice({
+    repairAmountEgp: 800,
+    partsAmountEgp: 200,
+    depositAmountEgp: 0,
+    vatPct: 10,
+  });
+  assert.equal(customVat.ok, true);
+  assert.equal(customVat.vatPct, 10);
+  assert.equal(customVat.vatEgp, 100);
+  assert.equal(customVat.totalEgp, 1100);
+
+  assert.equal(
+    computeServerInvoice({ repairAmountEgp: -10, partsAmountEgp: 0, depositAmountEgp: 150 }).ok,
+    false
+  );
+  assert.equal(
+    computeServerInvoice({ repairAmountEgp: 100.5, partsAmountEgp: 0, depositAmountEgp: 150 }).ok,
+    false
+  );
+});
+
+test("Server payment amount resolver prefers invoice, falls back to deposit, and denies non-owners", () => {
+  const ticket = {
+    ownerUid: "cust_1",
+    finance: { depositAmount: 150 },
+    pricingSnapshot: { baseDispatchFeeEgp: 150 },
+  };
+  const invoice = { invoiceId: "inv_t1", totalEgp: 1140 };
+
+  assert.deepEqual(
+    resolveServerPaymentAmount({ ticket, invoice, callerUid: "cust_1", callerIsOps: false }),
+    { ok: true, amountEgp: 1140, source: "SERVER_INVOICE", invoiceId: "inv_t1" }
+  );
+  assert.deepEqual(
+    resolveServerPaymentAmount({ ticket, invoice: null, callerUid: "cust_1", callerIsOps: false }),
+    { ok: true, amountEgp: 150, source: "SERVER_DEPOSIT", invoiceId: null }
+  );
+  assert.deepEqual(
+    resolveServerPaymentAmount({ ticket, invoice, callerUid: "cust_other", callerIsOps: false }),
+    { ok: false, reason: "NOT_TICKET_OWNER" }
+  );
+  assert.deepEqual(
+    resolveServerPaymentAmount({
+      ticket: { ownerUid: "cust_1", finance: { depositAmount: 0 } },
+      invoice: null,
+      callerUid: "cust_1",
+      callerIsOps: false,
+    }),
+    { ok: false, reason: "NO_BILLABLE_AMOUNT" }
+  );
+});
+

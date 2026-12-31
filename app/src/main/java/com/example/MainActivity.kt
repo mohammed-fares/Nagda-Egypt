@@ -77,8 +77,10 @@ import com.example.data.AppEdition
 import com.example.data.ExtendedProfileStore
 import com.example.data.LocalGuestRepository
 import com.example.data.NagdaAiService
+import com.example.data.NagdaFunctionsClient
 import com.example.data.NagdaRepository
 import com.example.data.UiState
+import kotlinx.coroutines.launch
 import com.example.ui.NagdaViewModel
 import com.example.ui.components.ActiveEditionTopBar
 import com.example.ui.components.RegisteredMerchantListing
@@ -156,6 +158,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
     val context = LocalContext.current
+    val authSyncScope = rememberCoroutineScope()
     val prefs = remember(context) {
         context.applicationContext.getSharedPreferences("nagda_session_prefs", Context.MODE_PRIVATE)
     }
@@ -163,9 +166,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
     var currentUser by remember { mutableStateOf(auth.currentUser) }
     var isGuestMode by remember {
         mutableStateOf(
-            openAdminFromDeepLink ||
-                prefs.getBoolean("guest_mode_enabled", false) ||
-                prefs.getBoolean("onboarding_completed", false)
+            openAdminFromDeepLink || prefs.getBoolean("guest_mode_enabled", false)
         )
     }
     var verifiedContact by remember {
@@ -202,7 +203,12 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
             }
             verifiedRoleState = verifiedRole
             verifiedIsAdmin = verifiedRole == "ADMIN" || verifiedRole == "SUPER_ADMIN"
-            NagdaMessagingService.syncCurrentFcmToken(context, role = verifiedRole)
+        }
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser != null) {
+            NagdaMessagingService.syncCurrentFcmToken(context, role = verifiedRoleState)
         }
     }
     var isDarkMono by remember {
@@ -317,6 +323,8 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                 else -> {
                     OnboardingFlow(
                         initialEdition = selectedEdition,
+                        isEnglish = isEnglish,
+                        onToggleLanguage = ::toggleLanguage,
                         onSocialAuthSuccess = { identity ->
                             persistEdition(identity.edition)
                             verifiedContact = identity.contactLabel
@@ -329,11 +337,14 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                                 fallbackDistrict = "مدينة نصر"
                             )
                             val isEmail = identity.contactLabel.contains("@")
+                            val isPhone = identity.contactLabel.any(Char::isDigit) && !isEmail
                             extStore.save(
                                 edition = identity.edition,
                                 profile = existing.copy(
                                     fullName = identity.displayName.ifBlank { existing.fullName },
                                     email = if (isEmail) identity.contactLabel else existing.email,
+                                    phone = if (isPhone) identity.contactLabel else existing.phone,
+                                    whatsapp = if (isPhone) identity.contactLabel else existing.whatsapp,
                                     storeName = identity.storeName.ifBlank { existing.storeName },
                                     commercialReg = identity.commercialReg.ifBlank { existing.commercialReg },
                                     taxNumber = identity.taxNumber.ifBlank { existing.taxNumber },
@@ -342,6 +353,18 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
                                     vatEnabled = identity.vatEnabled
                                 )
                             )
+                            // Sync non-privileged profile fields safely to Firestore via Cloud Function
+                            // (never overwrites existing roles, ratings, KYC status, wallet, or history)
+                            authSyncScope.launch {
+                                NagdaFunctionsClient().completeAccountProfileAfterAuth(
+                                    displayName = identity.displayName,
+                                    requestedRole = identity.edition.roleKey,
+                                    storeName = identity.storeName,
+                                    commercialReg = identity.commercialReg,
+                                    taxNumber = identity.taxNumber,
+                                    providerLabel = identity.authMethod
+                                )
+                            }
                             prefs.edit()
                                 .putBoolean("onboarding_completed", true)
                                 .putBoolean("guest_mode_enabled", false)

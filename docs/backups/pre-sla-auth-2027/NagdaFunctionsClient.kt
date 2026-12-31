@@ -1,0 +1,187 @@
+package com.example.data
+
+import com.google.firebase.functions.FirebaseFunctions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
+
+/**
+ * Typed client wrapper for Nagda Egypt Firebase Cloud Functions (us-central1).
+ * Centralizes Customer, Technician, Shared Chat, KYC, and Invoicing server calls.
+ */
+class NagdaFunctionsClient(
+    private val functions: FirebaseFunctions = FirebaseFunctions.getInstance("us-central1")
+) {
+    suspend fun createSosTicket(
+        customerName: String,
+        customerPhone: String,
+        brandModel: String,
+        plateNumber: String,
+        lat: Double,
+        lng: Double,
+        address: String,
+        category: String,
+        aiSummary: String,
+        depositAmount: Int = 150,
+        idempotencyKey: String? = null
+    ): Result<String> = callMap(
+        name = "createSosTicket",
+        payload = buildMap {
+            put("customerName", customerName)
+            put("customerPhone", customerPhone)
+            put("brandModel", brandModel)
+            put("plateNumber", plateNumber)
+            put("lat", lat)
+            put("lng", lng)
+            put("address", address)
+            put("category", category)
+            put("aiSummary", aiSummary)
+            put("depositAmount", depositAmount)
+            if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
+        }
+    ).mapCatching { data ->
+        (data["ticketId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("لم يُرجع الخادم رقم بلاغ صالحاً.")
+    }
+
+    suspend fun transitionSosTicket(
+        ticketId: String,
+        nextStatus: SosStatus,
+        note: String = ""
+    ): Result<Unit> = callMap(
+        name = "transitionSosTicket",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "nextStatus" to nextStatus.name,
+            "note" to note.take(200)
+        )
+    ).map { }
+
+    suspend fun verifyArrivalAndReleaseDeposit(
+        ticketId: String,
+        enteredOtp: String
+    ): Result<Boolean> = callMap(
+        name = "verifyArrivalAndReleaseDeposit",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "enteredOtp" to enteredOtp.trim()
+        )
+    ).map { data ->
+        data["verified"] as? Boolean ?: false
+    }
+
+    suspend fun sendTicketMessage(
+        ticketId: String,
+        text: String,
+        messageType: String = "TEXT"
+    ): Result<Boolean> = callMap(
+        name = "sendTicketMessage",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "text" to text.trim(),
+            "messageType" to messageType
+        )
+    ).map { data ->
+        data["flaggedFraud"] as? Boolean ?: false
+    }
+
+    suspend fun submitKycSubmission(
+        displayName: String,
+        professionalId: String,
+        specialties: List<String>,
+        districts: List<String>
+    ): Result<String> = callMap(
+        name = "submitKycSubmission",
+        payload = mapOf(
+            "displayName" to displayName,
+            "professionalId" to professionalId,
+            "specialties" to specialties,
+            "districts" to districts
+        )
+    ).map { data ->
+        data["status"] as? String ?: "UNDER_REVIEW"
+    }
+
+    suspend fun issueInvoice(
+        ticketId: String,
+        repairAmountEgp: Int,
+        partsAmountEgp: Int = 0,
+        note: String = ""
+    ): Result<String> = callMap(
+        name = "issueInvoice",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "repairAmountEgp" to repairAmountEgp,
+            "partsAmountEgp" to partsAmountEgp,
+            "note" to note
+        )
+    ).mapCatching { data ->
+        (data["invoiceId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("تعذر إصدار رقم الفاتورة.")
+    }
+
+    suspend fun reservePhoneIdentity(
+        rawPhone: String,
+        accountRole: String = "CUSTOMER"
+    ): Result<String> = callMap(
+        name = "reservePhoneIdentity",
+        payload = mapOf(
+            "rawPhone" to rawPhone.trim(),
+            "accountRole" to accountRole.uppercase()
+        )
+    ).mapCatching { data ->
+        (data["e164"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("تعذر توحيد رقم الهاتف على الخادم.")
+    }
+
+    suspend fun updateTechnicianAvailability(
+        availabilityState: String,
+        districts: List<String> = emptyList(),
+        specialties: List<String> = emptyList(),
+        vehicleMode: String = ""
+    ): Result<String> = callMap(
+        name = "updateTechnicianAvailability",
+        payload = mapOf(
+            "availabilityState" to availabilityState.uppercase(),
+            "districts" to districts,
+            "specialties" to specialties,
+            "vehicleMode" to vehicleMode
+        )
+    ).map { data ->
+        data["availabilityState"] as? String ?: availabilityState.uppercase()
+    }
+
+    suspend fun createMerchantOrderAtomic(
+        merchantId: String,
+        productId: String,
+        qty: Int,
+        relatedTicketId: String? = null,
+        idempotencyKey: String? = null
+    ): Result<String> = callMap(
+        name = "createMerchantOrderAtomic",
+        payload = buildMap {
+            put("merchantId", merchantId)
+            put("productId", productId)
+            put("qty", qty)
+            if (!relatedTicketId.isNullOrBlank()) put("relatedTicketId", relatedTicketId)
+            if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
+        }
+    ).mapCatching { data ->
+        (data["orderId"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("تعذر إنشاء طلب الشراء على الخادم.")
+    }
+
+    private suspend fun callMap(
+        name: String,
+        payload: Map<String, Any>
+    ): Result<Map<*, *>> {
+        return try {
+            val res = functions.getHttpsCallable(name).call(payload).await()
+            val map = res.data as? Map<*, *> ?: emptyMap<String, Any>()
+            Result.success(map)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

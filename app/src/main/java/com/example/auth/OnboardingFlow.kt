@@ -16,7 +16,8 @@ data class OnboardingIdentity(
     val taxNumber: String = "",
     val commercialRegFileName: String = "",
     val commercialRegUri: String = "",
-    val vatEnabled: Boolean = true
+    val vatEnabled: Boolean = true,
+    val authMethod: String = ""
 )
 
 private enum class OnboardingStep {
@@ -26,14 +27,16 @@ private enum class OnboardingStep {
 }
 
 /**
- * Coordinates the approved 3-screen Nagda Egypt Onboarding & Auth Flow:
+ * Coordinates the 3-screen Nagda Egypt Onboarding & Auth Flow:
  * 1. RoleSelectionScreen (Customer / Technician / Merchant)
- * 2. AuthOtpScreen (Role-specific Name / Store / Optional Commercial Reg + Mobile/Email + OTP)
+ * 2. AuthOtpScreen (4 independent auth methods: Phone/WhatsApp OTP, Email/Password, Google, Apple)
  * 3. PermissionsScreen (Real Android GPS, Notifications & Camera runtime switches)
  */
 @Composable
 fun OnboardingFlow(
     initialEdition: AppEdition,
+    isEnglish: Boolean = false,
+    onToggleLanguage: () -> Unit = {},
     onSocialAuthSuccess: (identity: OnboardingIdentity) -> Unit = {},
     onCompleted: (identity: OnboardingIdentity) -> Unit
 ) {
@@ -58,8 +61,10 @@ fun OnboardingFlow(
         )
         OnboardingStep.AUTH_OTP -> AuthOtpScreen(
             selectedEdition = chosenEdition,
+            isEnglish = isEnglish,
+            onToggleLanguage = onToggleLanguage,
             onBack = { step = OnboardingStep.ROLE_SELECTION },
-            onSocialAuthSuccess = onSocialAuthSuccess,
+            onFirebaseAuthSuccess = onSocialAuthSuccess,
             onOtpVerified = { identity ->
                 pendingIdentity = identity
                 step = OnboardingStep.PERMISSIONS

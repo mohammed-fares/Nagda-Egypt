@@ -4,6 +4,6 @@
   "version": "2.0.0",
   "description": "Nagda Egypt Executive Command Center (AR/EN RTL) — Multi-Agent, Workflow, Approvals, Device Control & BI",
   "scripts": {
-    "check": "node --check app.js && node --check firebase-config.example.js && node --check modules/i18n.js && node --check modules/catalog.js && node --check modules/firebaseBridge.js && node --check modules/exportUtils.js && node --check modules/platformControls.js"
+    "check": "node --check app.js && node --check firebase-config.example.js && node --check modules/i18n.js && node --check modules/catalog.js && node --check modules/firebaseBridge.js && node --check modules/exportUtils.js && node --check modules/platformControls.js && node --check modules/simulationCenterUi.js && node --check modules/slaCenterUi.js"
   }
 }

@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "default": "gen-lang-client-0208522307",
+    "ai_studio": "gen-lang-client-0208522307",
+    "staging": "REPLACE_WITH_STAGING_PROJECT_ID",
+    "production": "com-nagda-egypt"
+  }
+}

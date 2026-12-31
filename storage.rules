@@ -1,0 +1,68 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function tokenRole() {
+      return request.auth.token.get('role', '');
+    }
+
+    function isAdminOrOps() {
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        tokenRole() in ['OWNER', 'SUPER_ADMIN', 'EXECUTIVE_MANAGER', 'ADMIN', 'OPERATIONS']
+      );
+    }
+
+    function isReviewer() {
+      return isAdminOrOps() || (isSignedIn() && tokenRole() == 'REVIEWER');
+    }
+
+    function isAllowedMedia() {
+      return request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('(image/(jpeg|png|webp)|application/pdf)');
+    }
+
+    // KYC verification documents: owner uploads, owner + reviewer/admin read, immutable deletes blocked
+    match /kyc_documents/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isReviewer());
+      allow create, update: if isSignedIn() && request.auth.uid == userId && isAllowedMedia();
+      allow delete: if isAdminOrOps();
+    }
+
+    // Merchant product catalog images: verified merchant owner writes, signed-in read
+    match /merchant_products/{merchantId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        request.auth.uid == merchantId &&
+        tokenRole() == 'MERCHANT' &&
+        request.auth.token.get('verified', false) == true &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isSignedIn() && (request.auth.uid == merchantId || isAdminOrOps());
+    }
+
+    // SOS ticket fault photos / voice notes: owner & admin/ops only (never public!)
+    match /sos_media/{ticketId}/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdminOrOps());
+      allow create: if isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        request.resource.contentType.matches('(image/(jpeg|png|webp)|audio/.*|video/mp4)');
+      allow update, delete: if isAdminOrOps();
+    }
+
+    // Dynamic brand assets managed by CONTENT_MANAGER / Admin
+    match /brand_assets/{fileName} {
+      allow read: if true;
+      allow write: if isAdminOrOps() || (isSignedIn() && tokenRole() == 'CONTENT_MANAGER');
+    }
+  }
+}

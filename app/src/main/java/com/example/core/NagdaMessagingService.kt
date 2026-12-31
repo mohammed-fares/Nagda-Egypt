@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
 import com.google.firebase.Firebase
@@ -225,12 +226,66 @@ class NagdaMessagingService : FirebaseMessagingService() {
             return "dev_" + digest.take(12).joinToString("") { "%02x".format(it) }
         }
 
+        private const val FCM_PREFS = "nagda_fcm_sync_prefs"
+        private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+        private const val KEY_LAST_UID = "last_uid"
+        private const val KEY_LAST_ROLE = "last_role"
+        private const val KEY_BACKOFF_UNTIL_MS = "backoff_until_ms"
+        private const val SYNC_COOLDOWN_MS = 6L * 60L * 60L * 1000L // 6 hours
+        private const val HARD_FAIL_BACKOFF_MS = 24L * 60L * 60L * 1000L // 24 hours
+
+        private fun isEmulatorDevice(): Boolean {
+            return (Build.FINGERPRINT.startsWith("generic")
+                || Build.FINGERPRINT.startsWith("unknown")
+                || Build.MODEL.contains("google_sdk")
+                || Build.MODEL.contains("Emulator")
+                || Build.MODEL.contains("Android SDK built for")
+                || Build.MANUFACTURER.contains("Genymotion")
+                || (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic"))
+                || Build.PRODUCT.contains("sdk_gphone")
+                || Build.PRODUCT == "google_sdk"
+                || Build.HARDWARE.contains("goldfish")
+                || Build.HARDWARE.contains("ranchu"))
+        }
+
         suspend fun syncCurrentFcmToken(context: Context, role: String = "CUSTOMER") {
+            val user = Firebase.auth.currentUser ?: return
+            if (!canPostNotifications(context)) return
+            // Shared cloud emulators hit Google Play Services' TOO_MANY_REGISTRATIONS quota.
+            // Keep full real FCM registration enabled on physical Android devices and release builds.
+            if (BuildConfig.DEBUG && isEmulatorDevice()) return
+
+            val prefs = context.applicationContext.getSharedPreferences(FCM_PREFS, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val backoffUntil = prefs.getLong(KEY_BACKOFF_UNTIL_MS, 0L)
+            if (now < backoffUntil) return
+
+            val normalizedRole = role.uppercase()
+            val lastUid = prefs.getString(KEY_LAST_UID, null)
+            val lastRole = prefs.getString(KEY_LAST_ROLE, null)
+            val lastSyncMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+            if (lastUid == user.uid && lastRole == normalizedRole && (now - lastSyncMs) < SYNC_COOLDOWN_MS) {
+                return
+            }
+
             try {
                 val token = FirebaseMessaging.getInstance().token.await()
-                syncTokenToFirestore(context, token, role)
-            } catch (_: Exception) {
-                // FCM may be unavailable in offline/local preview environments
+                syncTokenToFirestore(context, token, normalizedRole)
+                prefs.edit()
+                    .putString(KEY_LAST_UID, user.uid)
+                    .putString(KEY_LAST_ROLE, normalizedRole)
+                    .putLong(KEY_LAST_SYNC_MS, now)
+                    .apply()
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                if (msg.contains("TOO_MANY_REGISTRATIONS", ignoreCase = true)) {
+                    prefs.edit().putLong(KEY_BACKOFF_UNTIL_MS, now + HARD_FAIL_BACKOFF_MS).apply()
+                    try {
+                        FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                    } catch (_: Exception) {
+                        // Ignore cleanup error
+                    }
+                }
             }
         }
 

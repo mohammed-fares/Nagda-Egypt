@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,19 +25,16 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Chat
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneIphone
-import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,7 +46,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,29 +61,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.core.BilingualInput
 import com.example.data.AppEdition
-import com.example.ui.components.EgyptFlagBadge
+import com.example.data.NagdaFunctionsClient
+import java.security.SecureRandom
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorderLight
 import com.example.ui.theme.MonoMidGray
 import com.example.ui.theme.MonoNeutralGray
 import com.example.ui.theme.MonoOffWhite
-import com.example.ui.theme.MonoSoftGray
 import com.example.ui.theme.MonoWhite
-import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldBorder
 import com.example.ui.theme.PremiumGoldDark
 import com.example.ui.theme.PremiumGoldSoft
@@ -99,37 +94,34 @@ import com.example.ui.theme.WhatsAppGreen
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
-import kotlin.random.Random
-
-private enum class AuthMethodTab { MOBILE, EMAIL }
-
-private enum class OtpDeliveryChannel(
-    val labelAr: String,
-    val icon: ImageVector,
-    val iconTint: Color,
-    val testTag: String
-) {
-    WHATSAPP("واتساب (WhatsApp)", Icons.Rounded.Chat, WhatsAppGreen, "otp_channel_whatsapp"),
-    SMS("رسالة نصية (SMS)", Icons.Rounded.Sms, MonoMidGray, "otp_channel_sms"),
-    EMAIL("البريد الإلكتروني (Email)", Icons.Rounded.Email, MonoMidGray, "otp_channel_email")
-}
+import kotlinx.coroutines.launch
 
 /**
- * Screen 2 — AuthOtpScreen (التسجيل واختيار وسيلة رمز التحقق أو حسابات التواصل الاجتماعي)
- * Includes role-specific identity fields (bilingual AR/EN), social sign-in (Google/Gmail,
- * Apple, Facebook, Microsoft, X), and 6-digit OTP verification.
+ * Screen 2 — AuthOtpScreen (Redesigned Independent 4-Method Authentication)
+ * Supports Register & Sign In independently (NO Google/Apple prerequisite for Phone or Email!):
+ * 1) Continue with Phone / WhatsApp (Official Meta WhatsApp Business OTP -> Firebase Custom Token)
+ * 2) Continue with Email (Firebase createUserWithEmailAndPassword / signInWithEmailAndPassword + Reset)
+ * 3) Continue with Google (Jetpack Credential Manager)
+ * 4) Continue with Apple (Firebase OAuthProvider)
  */
 @Composable
 fun AuthOtpScreen(
     selectedEdition: AppEdition,
+    isEnglish: Boolean = false,
+    onToggleLanguage: () -> Unit = {},
     onBack: () -> Unit,
-    onSocialAuthSuccess: (identity: OnboardingIdentity) -> Unit = {},
-    onOtpVerified: (identity: OnboardingIdentity) -> Unit
+    onFirebaseAuthSuccess: (identity: OnboardingIdentity) -> Unit = {},
+    onOtpVerified: (identity: OnboardingIdentity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    var activeTab by remember { mutableStateOf(AuthMethodTab.MOBILE) }
+    val functionsClient = remember { NagdaFunctionsClient() }
+
+    var authMode by remember { mutableStateOf(AuthMode.REGISTER) }
+    var primaryMethod by remember { mutableStateOf(AuthPrimaryMethod.PHONE_WHATSAPP) }
+    var selectedCountry by remember { mutableStateOf(AuthValidation.supportedCountries.first()) }
+
     var fullName by remember { mutableStateOf("") }
     var storeName by remember { mutableStateOf("") }
     var commercialReg by remember { mutableStateOf("") }
@@ -137,10 +129,46 @@ fun AuthOtpScreen(
     var commercialFileName by remember { mutableStateOf("") }
     var commercialFileUri by remember { mutableStateOf("") }
     var vatEnabled by remember { mutableStateOf(true) }
+
     var phoneDigits by remember { mutableStateOf("") }
     var emailText by remember { mutableStateOf("") }
-    var selectedChannel by remember { mutableStateOf(OtpDeliveryChannel.WHATSAPP) }
+    var passwordText by remember { mutableStateOf("") }
+    var confirmPasswordText by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    var isOtpStep by remember { mutableStateOf(false) }
+    var activeChallengeId by remember { mutableStateOf("") }
+    var verifiedE164 by remember { mutableStateOf("") }
+    var otpValue by remember { mutableStateOf("") }
+    var resendSeconds by remember { mutableIntStateOf(60) }
+
+    var isBusy by remember { mutableStateOf(false) }
     var busyProvider by remember { mutableStateOf<SocialAuthProvider?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+
+    // Debug/Preview-only temporary OTP state (strictly gated by BuildConfig.DEBUG; never active in release!)
+    var isDebugPreviewOtpMode by remember { mutableStateOf(false) }
+    var debugPreviewOtpCode by remember { mutableStateOf<String?>(null) }
+    var debugOtpAttempts by remember { mutableIntStateOf(0) }
+
+    fun generateSecureDebugOtp(): String {
+        val code = 100000 + SecureRandom().nextInt(900000)
+        return code.toString()
+    }
+
+    fun launchDebugPreviewOtp(targetContact: String) {
+        if (!BuildConfig.DEBUG) return
+        isDebugPreviewOtpMode = true
+        debugPreviewOtpCode = generateSecureDebugOtp()
+        debugOtpAttempts = 0
+        verifiedE164 = targetContact
+        otpValue = ""
+        resendSeconds = 60
+        errorMessage = null
+        infoMessage = null
+        isOtpStep = true
+    }
 
     val commercialDocPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -148,8 +176,8 @@ fun AuthOtpScreen(
         if (uri != null) {
             commercialFileUri = uri.toString()
             val displayName = try {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
                 }
             } catch (_: Exception) {
                 null
@@ -158,14 +186,25 @@ fun AuthOtpScreen(
         }
     }
 
-    var isOtpStep by remember { mutableStateOf(false) }
-    var otpValue by remember { mutableStateOf("") }
-    var expectedOtp by remember { mutableStateOf("") }
-    var resendSeconds by remember { mutableIntStateOf(45) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    fun buildIdentity(contact: String, methodTag: String, fallbackName: String = ""): OnboardingIdentity {
+        val currentUser = Firebase.auth.currentUser
+        return OnboardingIdentity(
+            edition = selectedEdition,
+            contactLabel = contact.ifBlank { currentUser?.email.orEmpty().ifBlank { currentUser?.phoneNumber.orEmpty() } },
+            displayName = fullName.trim().ifBlank { currentUser?.displayName.orEmpty().ifBlank { fallbackName } },
+            storeName = storeName.trim(),
+            commercialReg = commercialReg.trim(),
+            taxNumber = taxNumber.trim(),
+            commercialRegFileName = commercialFileName.trim(),
+            commercialRegUri = commercialFileUri.trim(),
+            vatEnabled = vatEnabled,
+            authMethod = methodTag
+        )
+    }
 
     fun triggerSocialSignIn(provider: SocialAuthProvider) {
         errorMessage = null
+        infoMessage = null
         busyProvider = provider
         onSocialProviderSignInClicked(
             provider = provider,
@@ -175,28 +214,138 @@ fun AuthOtpScreen(
             onAuthSuccess = {
                 busyProvider = null
                 val user = Firebase.auth.currentUser
-                onSocialAuthSuccess(
-                    OnboardingIdentity(
-                        edition = selectedEdition,
-                        contactLabel = user?.email.orEmpty().ifBlank { emailText.trim() },
-                        displayName = fullName.trim().ifBlank { user?.displayName.orEmpty() },
-                        storeName = storeName.trim(),
-                        commercialReg = commercialReg.trim(),
-                        taxNumber = taxNumber.trim(),
-                        commercialRegFileName = commercialFileName.trim(),
-                        commercialRegUri = commercialFileUri.trim(),
-                        vatEnabled = vatEnabled
+                onFirebaseAuthSuccess(
+                    buildIdentity(
+                        contact = user?.email.orEmpty(),
+                        methodTag = if (provider == SocialAuthProvider.GOOGLE) "google" else "apple"
                     )
                 )
             },
-            onAuthCancelled = {
-                busyProvider = null
-            },
+            onAuthCancelled = { busyProvider = null },
             onAuthError = { msg ->
                 busyProvider = null
                 errorMessage = msg
             }
         )
+    }
+
+    fun requestWhatsAppCode() {
+        errorMessage = null
+        infoMessage = null
+        if (authMode == AuthMode.REGISTER) {
+            AuthValidation.validateFullName(fullName, isEnglish)?.let {
+                errorMessage = it
+                return
+            }
+            if (selectedEdition == AppEdition.MERCHANT && storeName.trim().length < 2) {
+                errorMessage = if (isEnglish) "Please enter your store name." else "يرجى كتابة اسم المحل أو المتجر."
+                return
+            }
+        }
+        AuthValidation.validatePhone(phoneDigits, selectedCountry, isEnglish)?.let {
+            errorMessage = it
+            return
+        }
+
+        isBusy = true
+        scope.launch {
+            val res = functionsClient.requestWhatsAppAuthOtp(
+                rawPhone = phoneDigits,
+                countryCode = selectedCountry.dialCode,
+                mode = authMode.name,
+                fullName = fullName,
+                requestedRole = selectedEdition.roleKey
+            )
+            isBusy = false
+            res.onSuccess { map ->
+                if (map["ok"] as? Boolean == true) {
+                    isDebugPreviewOtpMode = false
+                    debugPreviewOtpCode = null
+                    activeChallengeId = (map["challengeId"] as? String).orEmpty()
+                    verifiedE164 = (map["e164"] as? String).orEmpty()
+                    otpValue = ""
+                    resendSeconds = (map["resendCooldownSec"] as? Number)?.toInt() ?: 60
+                    isOtpStep = true
+                } else {
+                    val status = (map["status"] as? String).orEmpty()
+                    if (BuildConfig.DEBUG && status == "WHATSAPP_BUSINESS_API_NOT_CONFIGURED") {
+                        launchDebugPreviewOtp("${selectedCountry.dialCode} $phoneDigits")
+                    } else {
+                        errorMessage = if (isEnglish) {
+                            (map["messageEn"] as? String) ?: "Official WhatsApp OTP is currently unavailable. Please use Email, Google, or Apple."
+                        } else {
+                            (map["messageAr"] as? String) ?: "خدمة التحقق عبر واتساب الرسمي غير متاحة حالياً. يمكنك المتابعة بالبريد الإلكتروني أو Google أو Apple."
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                if (BuildConfig.DEBUG) {
+                    launchDebugPreviewOtp("${selectedCountry.dialCode} $phoneDigits")
+                } else {
+                    errorMessage = err.localizedMessage ?: if (isEnglish) {
+                        "Could not reach WhatsApp verification service. Please try again."
+                    } else {
+                        "تعذر الاتصال بخدمة واتساب الرسمية حالياً. يرجى المحاولة لاحقاً."
+                    }
+                }
+            }
+        }
+    }
+
+    fun submitEmailAuth() {
+        errorMessage = null
+        infoMessage = null
+        if (authMode == AuthMode.REGISTER) {
+            AuthValidation.validateFullName(fullName, isEnglish)?.let { errorMessage = it; return }
+            if (selectedEdition == AppEdition.MERCHANT && storeName.trim().length < 2) {
+                errorMessage = if (isEnglish) "Please enter your store name." else "يرجى كتابة اسم المحل أو المتجر."
+                return
+            }
+        }
+        AuthValidation.validateEmail(emailText, isEnglish)?.let { errorMessage = it; return }
+        if (authMode == AuthMode.REGISTER) {
+            AuthValidation.validatePassword(passwordText, isEnglish)?.let { errorMessage = it; return }
+            AuthValidation.validatePasswordConfirmation(passwordText, confirmPasswordText, isEnglish)?.let {
+                errorMessage = it; return
+            }
+        } else if (passwordText.isBlank()) {
+            errorMessage = if (isEnglish) "Please enter your password." else "يرجى إدخال كلمة المرور."
+            return
+        }
+
+        isBusy = true
+        if (authMode == AuthMode.REGISTER) {
+            registerWithEmailPassword(
+                displayName = fullName,
+                email = emailText,
+                password = passwordText,
+                isEnglish = isEnglish,
+                scope = scope,
+                onSuccess = {
+                    isBusy = false
+                    onFirebaseAuthSuccess(buildIdentity(emailText.trim(), "email_password"))
+                },
+                onError = { msg ->
+                    isBusy = false
+                    errorMessage = msg
+                }
+            )
+        } else {
+            signInWithEmailPassword(
+                email = emailText,
+                password = passwordText,
+                isEnglish = isEnglish,
+                scope = scope,
+                onSuccess = {
+                    isBusy = false
+                    onFirebaseAuthSuccess(buildIdentity(emailText.trim(), "email_password"))
+                },
+                onError = { msg ->
+                    isBusy = false
+                    errorMessage = msg
+                }
+            )
+        }
     }
 
     LaunchedEffect(isOtpStep, resendSeconds) {
@@ -216,18 +365,11 @@ fun AuthOtpScreen(
         }
     }
 
-    val contactDisplay = if (activeTab == AuthMethodTab.MOBILE) {
-        "+20 ${phoneDigits.ifBlank { "10XXXXXXXX" }}"
-    } else {
-        emailText.trim()
-    }
+    val contactDisplay = verifiedE164.ifBlank { "${selectedCountry.dialCode} $phoneDigits" }
+    val layoutDir = if (isEnglish) LayoutDirection.Ltr else LayoutDirection.Rtl
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MonoOffWhite)
-        ) {
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+        Box(modifier = Modifier.fillMaxSize().background(MonoOffWhite)) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -235,84 +377,238 @@ fun AuthOtpScreen(
                     .widthIn(max = 480.dp)
                     .align(Alignment.Center)
             ) {
-                // Top Bar with Back Arrow on Start (Right in RTL)
+                // Header
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = {
-                            if (isOtpStep) {
-                                isOtpStep = false
-                                otpValue = ""
-                                errorMessage = null
-                            } else {
-                                onBack()
-                            }
-                        },
-                        modifier = Modifier.testTag("auth_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "رجوع",
-                            tint = MonoBlack
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                if (isOtpStep) {
+                                    isOtpStep = false
+                                    otpValue = ""
+                                    errorMessage = null
+                                } else onBack()
+                            },
+                            modifier = Modifier.testTag("auth_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (isEnglish) "Back" else "رجوع",
+                                tint = MonoBlack
+                            )
+                        }
+                        Text(
+                            text = when {
+                                isOtpStep -> if (isEnglish) "Verify WhatsApp Code" else "تأكيد رمز واتساب"
+                                authMode == AuthMode.REGISTER -> if (isEnglish) "Create Account" else "إنشاء حساب جديد"
+                                else -> if (isEnglish) "Sign In" else "تسجيل الدخول"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MonoBlack,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-                    Text(
-                        text = if (isOtpStep) "تأكيد رمز التحقق (OTP)" else "تسجيل الدخول / إنشاء حساب",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MonoBlack,
-                        fontWeight = FontWeight.Bold
-                    )
+                    TextButton(
+                        onClick = onToggleLanguage,
+                        modifier = Modifier.testTag("auth_otp_language_toggle")
+                    ) {
+                        Text(
+                            text = if (isEnglish) "عربي" else "EN",
+                            color = MonoBlack,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                if (!isOtpStep) {
-                    // Underline Tabs: رقم الموبايل | البريد الإلكتروني
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        UnderlineAuthTab(
-                            title = "رقم الموبايل",
-                            selected = activeTab == AuthMethodTab.MOBILE,
-                            onClick = {
-                                activeTab = AuthMethodTab.MOBILE
-                                errorMessage = null
-                                if (selectedChannel == OtpDeliveryChannel.EMAIL) {
-                                    selectedChannel = OtpDeliveryChannel.WHATSAPP
+                if (isOtpStep) {
+                    WhatsAppOtpVerificationStep(
+                        modifier = Modifier.weight(1f),
+                        isEnglish = isEnglish,
+                        authMode = authMode,
+                        contactDisplay = contactDisplay,
+                        otpValue = otpValue,
+                        resendSeconds = resendSeconds,
+                        isBusy = isBusy,
+                        errorMessage = errorMessage,
+                        previewOtpCode = if (BuildConfig.DEBUG && isDebugPreviewOtpMode) debugPreviewOtpCode else null,
+                        onFillPreviewOtp = if (BuildConfig.DEBUG && isDebugPreviewOtpMode) {
+                            {
+                                debugPreviewOtpCode?.let {
+                                    otpValue = it
+                                    errorMessage = null
                                 }
-                            },
+                            }
+                        } else null,
+                        onOtpChange = { otpValue = it; errorMessage = null },
+                        onResendClick = {
+                            if (BuildConfig.DEBUG && isDebugPreviewOtpMode) {
+                                launchDebugPreviewOtp(contactDisplay)
+                            } else {
+                                requestWhatsAppCode()
+                            }
+                        },
+                        onChangeNumberClick = {
+                            isOtpStep = false
+                            isDebugPreviewOtpMode = false
+                            debugPreviewOtpCode = null
+                            otpValue = ""
+                            errorMessage = null
+                        },
+                        onVerifyClick = {
+                            if (otpValue.length < 6) {
+                                errorMessage = if (isEnglish) "Enter all 6 digits." else "يرجى إدخال الأرقام الستة كاملة."
+                                return@WhatsAppOtpVerificationStep
+                            }
+                            if (BuildConfig.DEBUG && isDebugPreviewOtpMode) {
+                                val expected = debugPreviewOtpCode
+                                if (expected != null && otpValue == expected) {
+                                    debugPreviewOtpCode = null
+                                    isDebugPreviewOtpMode = false
+                                    errorMessage = null
+                                    onOtpVerified(buildIdentity(contactDisplay, "debug_preview_otp"))
+                                } else {
+                                    debugOtpAttempts++
+                                    val remaining = (5 - debugOtpAttempts).coerceAtLeast(0)
+                                    if (remaining == 0) {
+                                        debugPreviewOtpCode = generateSecureDebugOtp()
+                                        debugOtpAttempts = 0
+                                        otpValue = ""
+                                        errorMessage = if (isEnglish) {
+                                            "Too many attempts. A new temporary preview code was generated."
+                                        } else {
+                                            "تم تجاوز الحد الأقصى للمحاولات. تم توليد رمز معاينة مؤقت جديد."
+                                        }
+                                    } else {
+                                        errorMessage = if (isEnglish) {
+                                            "Incorrect code. Remaining attempts: $remaining"
+                                        } else {
+                                            "رمز التحقق غير صحيح. المحاولات المتبقية: $remaining"
+                                        }
+                                    }
+                                }
+                                return@WhatsAppOtpVerificationStep
+                            }
+                            isBusy = true
+                            scope.launch {
+                                val res = functionsClient.verifyWhatsAppAuthOtp(
+                                    challengeId = activeChallengeId,
+                                    code = otpValue,
+                                    storeName = storeName,
+                                    commercialReg = commercialReg,
+                                    taxNumber = taxNumber
+                                )
+                                res.onSuccess { map ->
+                                    val customToken = (map["customToken"] as? String).orEmpty()
+                                    if (map["verified"] as? Boolean == true && customToken.isNotBlank()) {
+                                        signInWithWhatsAppCustomToken(
+                                            customToken = customToken,
+                                            isEnglish = isEnglish,
+                                            scope = scope,
+                                            onSuccess = {
+                                                isBusy = false
+                                                onFirebaseAuthSuccess(buildIdentity(contactDisplay, "whatsapp_otp"))
+                                            },
+                                            onError = { msg ->
+                                                isBusy = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    } else {
+                                        isBusy = false
+                                        errorMessage = if (isEnglish) {
+                                            (map["messageEn"] as? String) ?: "Incorrect OTP code."
+                                        } else {
+                                            (map["messageAr"] as? String) ?: "رمز التحقق غير صحيح."
+                                        }
+                                    }
+                                }.onFailure { err ->
+                                    isBusy = false
+                                    errorMessage = err.localizedMessage ?: if (isEnglish) {
+                                        "Failed to verify code."
+                                    } else {
+                                        "تعذر التحقق من الرمز عبر الخادم."
+                                    }
+                                }
+                            }
+                        }
+                    )
+                } else {
+                    // Register | Sign In Mode Segmented Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MonoWhite)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            AuthMode.REGISTER to (if (isEnglish) "Register" else "إنشاء حساب"),
+                            AuthMode.SIGN_IN to (if (isEnglish) "Sign In" else "تسجيل الدخول")
+                        ).forEach { (mode, label) ->
+                            val selected = authMode == mode
+                            Surface(
+                                color = if (selected) MonoBlack else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clickable {
+                                        authMode = mode
+                                        errorMessage = null
+                                        infoMessage = null
+                                    }
+                                    .testTag(if (mode == AuthMode.REGISTER) "auth_mode_register" else "auth_mode_signin")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) MonoWhite else MonoMidGray,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 4 Visible Methods — Tabs for Phone/WhatsApp & Email
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        MethodTab(
+                            title = if (isEnglish) "Phone / WhatsApp" else "الموبايل / واتساب",
+                            selected = primaryMethod == AuthPrimaryMethod.PHONE_WHATSAPP,
+                            onClick = { primaryMethod = AuthPrimaryMethod.PHONE_WHATSAPP; errorMessage = null; infoMessage = null },
                             modifier = Modifier.weight(1f).testTag("tab_mobile")
                         )
-                        UnderlineAuthTab(
-                            title = "البريد الإلكتروني",
-                            selected = activeTab == AuthMethodTab.EMAIL,
-                            onClick = {
-                                activeTab = AuthMethodTab.EMAIL
-                                errorMessage = null
-                                selectedChannel = OtpDeliveryChannel.EMAIL
-                            },
+                        MethodTab(
+                            title = if (isEnglish) "Email" else "البريد الإلكتروني",
+                            selected = primaryMethod == AuthPrimaryMethod.EMAIL_PASSWORD,
+                            onClick = { primaryMethod = AuthPrimaryMethod.EMAIL_PASSWORD; errorMessage = null; infoMessage = null },
                             modifier = Modifier.weight(1f).testTag("tab_email")
                         )
                     }
                     HorizontalDivider(color = MonoBorderLight, thickness = 1.dp)
 
-                    // Scrollable form body
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Selected Role Tag
+                        // Role pill
                         Surface(
                             color = PremiumGoldSoft,
                             shape = RoundedCornerShape(50.dp),
                             border = BorderStroke(1.dp, PremiumGoldBorder)
                         ) {
                             Text(
-                                text = "الدخول إلى: ${selectedEdition.titleAr}",
+                                text = if (isEnglish) "App: ${selectedEdition.titleEn}" else "الدخول إلى: ${selectedEdition.titleAr}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = PremiumGoldDark,
                                 fontWeight = FontWeight.Bold,
@@ -320,391 +616,151 @@ fun AuthOtpScreen(
                             )
                         }
 
-                        // Role-specific Identity Registration Fields
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val nameLabel = when (selectedEdition) {
-                                AppEdition.CUSTOMER -> "الاسم الكامل للعميل"
-                                AppEdition.TECHNICIAN -> "اسم الفني / اسم الشهرة"
-                                AppEdition.MERCHANT -> "اسم التاجر / المالك"
-                                AppEdition.ADMIN -> "اسم المسؤول"
-                            }
+                        if (authMode == AuthMode.REGISTER) {
                             OutlinedTextField(
                                 value = fullName,
-                                onValueChange = { fullName = it.take(60); errorMessage = null },
-                                label = { Text(nameLabel) },
-                                placeholder = {
+                                onValueChange = { fullName = it.take(80); errorMessage = null },
+                                label = {
                                     Text(
                                         when (selectedEdition) {
-                                            AppEdition.TECHNICIAN -> "مثال: أحمد محمود"
-                                            AppEdition.MERCHANT -> "مثال: طارق فتحي"
-                                            else -> "مثال: محمد فارس"
-                                        },
-                                        color = MonoNeutralGray
+                                            AppEdition.TECHNICIAN -> if (isEnglish) "Technician Name" else "اسم الفني / اسم الشهرة"
+                                            AppEdition.MERCHANT -> if (isEnglish) "Owner / Merchant Name" else "اسم التاجر / المالك"
+                                            else -> if (isEnglish) "Full Name" else "الاسم الكامل"
+                                        }
                                     )
                                 },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = MonoMidGray)
-                                },
+                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = MonoMidGray) },
                                 singleLine = true,
                                 keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MonoWhite,
-                                    unfocusedContainerColor = MonoWhite,
-                                    focusedBorderColor = MonoBlack,
-                                    unfocusedBorderColor = MonoBorderLight,
-                                    focusedLabelColor = MonoBlack
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_full_name_input")
+                                colors = fieldColors(),
+                                modifier = Modifier.fillMaxWidth().testTag("auth_full_name_input")
                             )
 
-                            if (selectedEdition == AppEdition.TECHNICIAN && fullName.isNotBlank()) {
-                                Surface(
-                                    color = RouteEmeraldSoft,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, RouteEmerald.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "سيتم الترحيب بك داخل التطبيق: «أهلاً يا أسطى ${fullName.trim().split(" ").first()}» ✓",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = RouteEmeraldDark,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-
                             if (selectedEdition == AppEdition.MERCHANT) {
-                                OutlinedTextField(
-                                    value = storeName,
-                                    onValueChange = { storeName = it.take(80); errorMessage = null },
-                                    label = { Text("اسم المحل / المتجر") },
-                                    placeholder = { Text("مثال: مركز النيل لقطع الغيار", color = MonoNeutralGray) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Storefront, contentDescription = null, tint = MonoMidGray)
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = MonoWhite,
-                                        unfocusedContainerColor = MonoWhite,
-                                        focusedBorderColor = MonoBlack,
-                                        unfocusedBorderColor = MonoBorderLight,
-                                        focusedLabelColor = MonoBlack
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("auth_store_name_input")
+                                MerchantRegistrationFields(
+                                    isEnglish = isEnglish,
+                                    storeName = storeName,
+                                    commercialReg = commercialReg,
+                                    taxNumber = taxNumber,
+                                    commercialFileName = commercialFileName,
+                                    vatEnabled = vatEnabled,
+                                    onStoreNameChange = { storeName = it; errorMessage = null },
+                                    onCommercialRegChange = { commercialReg = it },
+                                    onTaxNumberChange = { taxNumber = it },
+                                    onAttachClick = { commercialDocPicker.launch(arrayOf("application/pdf", "image/*")) },
+                                    onVatToggle = { vatEnabled = it }
                                 )
-
-                                // Optional Commercial File & Tax Card Section for VAT Invoicing
-                                Surface(
-                                    color = MonoWhite,
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, MonoBorderLight),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "الملف التجاري والضريبي (اختياري لإصدار فواتير ضريبة القيمة المضافة 14%)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MonoBlack,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
-                                                value = commercialReg,
-                                                onValueChange = { commercialReg = BilingualInput.normalizeDigits(it).take(30) },
-                                                label = { Text("السجل التجاري") },
-                                                singleLine = true,
-                                                keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            OutlinedTextField(
-                                                value = taxNumber,
-                                                onValueChange = { taxNumber = BilingualInput.normalizeDigits(it).take(30) },
-                                                label = { Text("الرقم الضريبي") },
-                                                singleLine = true,
-                                                keyboardOptions = BilingualInput.textOptions(imeAction = ImeAction.Next),
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                commercialDocPicker.launch(arrayOf("application/pdf", "image/*"))
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (commercialFileName.isNotBlank()) RouteEmerald else MonoBorderLight
-                                            ),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("auth_attach_commercial_file_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (commercialFileName.isNotBlank()) Icons.Rounded.CheckCircle else Icons.Rounded.AttachFile,
-                                                contentDescription = null,
-                                                tint = if (commercialFileName.isNotBlank()) RouteEmeraldDark else MonoBlack,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = if (commercialFileName.isNotBlank()) {
-                                                    "تم إرفاق: $commercialFileName"
-                                                } else {
-                                                    "إرفاق الملف التجاري (PDF / صورة) — اختياري"
-                                                },
-                                                color = if (commercialFileName.isNotBlank()) RouteEmeraldDark else MonoBlack,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "تفعيل فاتورة ضريبة القيمة المضافة (14%)",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MonoBlack
-                                            )
-                                            Switch(
-                                                checked = vatEnabled,
-                                                onCheckedChange = { vatEnabled = it }
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         }
 
-                        // Contact Input Field
-                        if (activeTab == AuthMethodTab.MOBILE) {
-                            OutlinedTextField(
-                                value = phoneDigits,
-                                onValueChange = { raw ->
-                                    phoneDigits = BilingualInput.filterDigits(raw, maxLength = 11)
-                                    errorMessage = null
-                                },
-                                label = { Text("رقم الهاتف المحمول") },
-                                placeholder = {
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Text("+20 10X XXX XXXX", color = MonoNeutralGray)
-                                    }
-                                },
-                                prefix = {
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Text(
-                                            text = "+20  ",
-                                            color = MonoBlack,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                },
-                                leadingIcon = {
-                                    Box(modifier = Modifier.padding(start = 10.dp)) {
-                                        EgyptFlagBadge()
-                                    }
-                                },
-                                singleLine = true,
-                                keyboardOptions = BilingualInput.phoneOptions(imeAction = ImeAction.Done),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MonoWhite,
-                                    unfocusedContainerColor = MonoWhite,
-                                    focusedBorderColor = MonoBlack,
-                                    unfocusedBorderColor = MonoBorderLight,
-                                    focusedLabelColor = MonoBlack
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_phone_input")
-                            )
+                        if (primaryMethod == AuthPrimaryMethod.PHONE_WHATSAPP) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CountryCodePickerButton(
+                                    selectedCountry = selectedCountry,
+                                    isEnglish = isEnglish,
+                                    onSelect = { selectedCountry = it; errorMessage = null }
+                                )
+                                OutlinedTextField(
+                                    value = phoneDigits,
+                                    onValueChange = {
+                                        phoneDigits = AuthValidation.normalizeDigits(it).take(selectedCountry.maxDigits)
+                                        errorMessage = null
+                                    },
+                                    label = { Text(if (isEnglish) "Mobile Number" else "رقم الموبايل") },
+                                    placeholder = { Text("10X XXX XXXX", color = MonoNeutralGray) },
+                                    singleLine = true,
+                                    keyboardOptions = BilingualInput.phoneOptions(imeAction = ImeAction.Done),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors(),
+                                    modifier = Modifier.weight(1f).testTag("auth_phone_input")
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Chat, contentDescription = null, tint = WhatsAppGreen, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = if (isEnglish) "OTP sent via official Meta WhatsApp Business only (no SMS/Email)."
+                                    else "يصل رمز التحقق عبر واتساب الرسمي فقط (بدون SMS أو بريد).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MonoMidGray
+                                )
+                            }
                         } else {
                             OutlinedTextField(
                                 value = emailText,
-                                onValueChange = {
-                                    emailText = it
-                                    errorMessage = null
-                                },
-                                label = { Text("البريد الإلكتروني (عربي / English)") },
+                                onValueChange = { emailText = it; errorMessage = null },
+                                label = { Text(if (isEnglish) "Email Address" else "البريد الإلكتروني") },
                                 placeholder = { Text("name@example.com", color = MonoNeutralGray) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Email, contentDescription = null, tint = MonoMidGray)
-                                },
+                                leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, tint = MonoMidGray) },
                                 singleLine = true,
-                                keyboardOptions = BilingualInput.emailOptions(imeAction = ImeAction.Done),
+                                keyboardOptions = BilingualInput.emailOptions(imeAction = ImeAction.Next),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MonoWhite,
-                                    unfocusedContainerColor = MonoWhite,
-                                    focusedBorderColor = MonoBlack,
-                                    unfocusedBorderColor = MonoBorderLight,
-                                    focusedLabelColor = MonoBlack
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_email_input")
+                                colors = fieldColors(),
+                                modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
                             )
-                        }
-
-                        // OTP Delivery Channel Radio Cards
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "اختر وسيلة استلام كود التحقق (OTP):",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MonoBlack,
-                                fontWeight = FontWeight.Bold
+                            OutlinedTextField(
+                                value = passwordText,
+                                onValueChange = { passwordText = it; errorMessage = null },
+                                label = { Text(if (isEnglish) "Password" else "كلمة المرور") },
+                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = MonoMidGray) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (isEnglish) "Toggle password" else "إظهار/إخفاء كلمة المرور"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors(),
+                                modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
                             )
-
-                            OtpDeliveryChannel.entries.forEach { channel ->
-                                OtpChannelRadioCard(
-                                    channel = channel,
-                                    selected = selectedChannel == channel,
-                                    onClick = { selectedChannel = channel }
+                            if (authMode == AuthMode.REGISTER) {
+                                OutlinedTextField(
+                                    value = confirmPasswordText,
+                                    onValueChange = { confirmPasswordText = it; errorMessage = null },
+                                    label = { Text(if (isEnglish) "Confirm Password" else "تأكيد كلمة المرور") },
+                                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = MonoMidGray) },
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors(),
+                                    modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
                                 )
-                            }
-                        }
-
-                        // Social Sign-In Section (Google/Gmail, Apple, Facebook, Microsoft, X)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                HorizontalDivider(modifier = Modifier.weight(1f), color = MonoBorderLight)
                                 Text(
-                                    text = "أو التسجيل السريع عبر حساباتك",
+                                    text = if (isEnglish) "Min 8 chars with uppercase, lowercase, and a number."
+                                    else "8 أحرف على الأقل تشمل حرفاً كبيراً وحرفاً صغيراً ورقماً.",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MonoMidGray,
-                                    fontWeight = FontWeight.Bold
+                                    color = MonoMidGray
                                 )
-                                HorizontalDivider(modifier = Modifier.weight(1f), color = MonoBorderLight)
-                            }
-
-                            // Primary: Google / Gmail
-                            OutlinedButton(
-                                onClick = { triggerSocialSignIn(SocialAuthProvider.GOOGLE) },
-                                enabled = busyProvider == null,
-                                border = BorderStroke(1.2.dp, MonoBorderLight),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MonoWhite,
-                                    contentColor = MonoBlack
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag(SocialAuthProvider.GOOGLE.testTag)
-                            ) {
-                                if (busyProvider == SocialAuthProvider.GOOGLE) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MonoBlack)
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFF3F4F6)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("G", fontWeight = FontWeight.ExtraBold, color = Color(0xFFDB4437), fontSize = 14.sp)
-                                    }
-                                    Spacer(Modifier.width(10.dp))
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        errorMessage = null
+                                        sendPasswordResetEmail(
+                                            email = emailText,
+                                            isEnglish = isEnglish,
+                                            scope = scope,
+                                            onSuccess = { msg -> infoMessage = msg },
+                                            onError = { msg -> errorMessage = msg }
+                                        )
+                                    },
+                                    modifier = Modifier.align(Alignment.End).testTag("auth_forgot_password_button")
+                                ) {
                                     Text(
-                                        text = "المتابعة بحساب Google / Gmail",
-                                        fontWeight = FontWeight.Bold,
-                                        color = MonoBlack
+                                        text = if (isEnglish) "Forgot password?" else "نسيت كلمة المرور؟",
+                                        color = MonoBlack,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                }
-                            }
-
-                            // Secondary: Apple
-                            Button(
-                                onClick = { triggerSocialSignIn(SocialAuthProvider.APPLE) },
-                                enabled = busyProvider == null,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MonoBlack,
-                                    contentColor = MonoWhite
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag(SocialAuthProvider.APPLE.testTag)
-                            ) {
-                                if (busyProvider == SocialAuthProvider.APPLE) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MonoWhite)
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhoneIphone,
-                                        contentDescription = null,
-                                        tint = MonoWhite,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "المتابعة بحساب Apple",
-                                        fontWeight = FontWeight.Bold,
-                                        color = MonoWhite
-                                    )
-                                }
-                            }
-
-                            // Additional Social Providers Row: Facebook | Microsoft | X
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val extras = listOf(
-                                    Triple(SocialAuthProvider.FACEBOOK, "f", Color(0xFF1877F2)),
-                                    Triple(SocialAuthProvider.MICROSOFT, "MS", Color(0xFF0078D4)),
-                                    Triple(SocialAuthProvider.TWITTER, "𝕏", MonoBlack)
-                                )
-                                extras.forEach { (provider, glyph, glyphColor) ->
-                                    OutlinedButton(
-                                        onClick = { triggerSocialSignIn(provider) },
-                                        enabled = busyProvider == null,
-                                        border = BorderStroke(1.dp, MonoBorderLight),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = MonoWhite,
-                                            contentColor = MonoBlack
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag(provider.testTag)
-                                    ) {
-                                        if (busyProvider == provider) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = glyphColor)
-                                        } else {
-                                            Text(glyph, fontWeight = FontWeight.ExtraBold, color = glyphColor, fontSize = 14.sp)
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = when (provider) {
-                                                    SocialAuthProvider.FACEBOOK -> "فيسبوك"
-                                                    SocialAuthProvider.MICROSOFT -> "مايكروسوفت"
-                                                    else -> "X"
-                                                },
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -715,257 +771,166 @@ fun AuthOtpScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFB71C1C),
+                                Column(
                                     modifier = Modifier.padding(12.dp),
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-
-                    // Bottom Primary Action
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (fullName.trim().length < 2) {
-                                    errorMessage = when (selectedEdition) {
-                                        AppEdition.TECHNICIAN -> "يرجى كتابة اسمك أولاً ليتم الترحيب بك داخل التطبيق."
-                                        AppEdition.MERCHANT -> "يرجى كتابة اسم التاجر / المالك أولاً."
-                                        else -> "يرجى كتابة الاسم الكامل أولاً."
-                                    }
-                                    return@Button
-                                }
-                                if (selectedEdition == AppEdition.MERCHANT && storeName.trim().length < 2) {
-                                    errorMessage = "يرجى كتابة اسم المحل أو المتجر."
-                                    return@Button
-                                }
-                                val valid = if (activeTab == AuthMethodTab.MOBILE) {
-                                    phoneDigits.length in 10..11
-                                } else {
-                                    emailText.contains("@") && emailText.contains(".")
-                                }
-                                if (!valid) {
-                                    errorMessage = if (activeTab == AuthMethodTab.MOBILE) {
-                                        "يرجى إدخال رقم موبايل مصري صحيح (10 أو 11 رقم)."
-                                    } else {
-                                        "يرجى إدخال بريد إلكتروني صحيح."
-                                    }
-                                    return@Button
-                                }
-                                expectedOtp = Random.nextInt(100000, 999999).toString()
-                                otpValue = ""
-                                resendSeconds = 45
-                                errorMessage = null
-                                isOtpStep = true
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MonoBlack,
-                                contentColor = MonoWhite
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("send_otp_button")
-                        ) {
-                            Text(
-                                text = "إرسال كود التحقق",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = "بالمتابعة، أنت توافق على الشروط والأحكام",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MonoNeutralGray
-                        )
-                    }
-                } else {
-                    // 6-Digit OTP Verification Step
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 22.dp, vertical = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                        Text(
-                            text = "أدخل الرمز المكون من 6 أرقام",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MonoBlack,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "الوسيلة المختارة: ${selectedChannel.labelAr}\nإلى: $contactDisplay",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MonoNeutralGray,
-                            textAlign = TextAlign.Center
-                        )
-
-                        // Honest local preview notice styled in warm champagne gold
-                        Surface(
-                            color = PremiumGoldSoft,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, PremiumGoldBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "وضع المعاينة المحلية (يتطلب تفعيل مزوّد SMS/WhatsApp للإرسال الحقيقي):",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PremiumGoldDark,
-                                    textAlign = TextAlign.Center
-                                )
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Text(
-                                        text = expectedOtp.chunked(3).joinToString(" "),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MonoBlack,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 3.sp
+                                        text = errorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFB71C1C),
+                                        textAlign = TextAlign.Center
                                     )
-                                }
-                            }
-                        }
-
-                        // 6 Individual OTP Digit Boxes
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            BasicTextField(
-                                value = otpValue,
-                                onValueChange = { raw ->
-                                    otpValue = BilingualInput.filterDigits(raw, maxLength = 6)
-                                    errorMessage = null
-                                },
-                                keyboardOptions = BilingualInput.numberOptions(imeAction = ImeAction.Done),
-                                modifier = Modifier.testTag("otp_code_input"),
-                                decorationBox = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                                    ) {
-                                        repeat(6) { idx ->
-                                            val char = otpValue.getOrNull(idx)?.toString() ?: ""
-                                            val isFocusedBox = otpValue.length == idx
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(58.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(MonoWhite)
-                                                    .border(
-                                                        width = if (isFocusedBox || char.isNotEmpty()) 2.dp else 1.dp,
-                                                        color = if (isFocusedBox || char.isNotEmpty()) MonoBlack else MonoBorderLight,
-                                                        shape = RoundedCornerShape(12.dp)
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = char,
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                    color = MonoBlack,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                )
-                                            }
+                                    if (BuildConfig.DEBUG) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val target = if (primaryMethod == AuthPrimaryMethod.EMAIL_PASSWORD) {
+                                                    emailText.trim().ifBlank { "preview@nagda-egypt.com" }
+                                                } else {
+                                                    "${selectedCountry.dialCode} ${phoneDigits.ifBlank { "1000000000" }}"
+                                                }
+                                                launchDebugPreviewOtp(target)
+                                            },
+                                            border = BorderStroke(1.dp, Color(0xFFD97706)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.height(48.dp).testTag("open_preview_otp_button")
+                                        ) {
+                                            Text(
+                                                text = if (isEnglish) "Continue to Preview OTP Page"
+                                                else "التحويل إلى صفحة OTP (وضع المعاينة)",
+                                                color = Color(0xFF92400E),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
                                 }
-                            )
-                        }
-
-                        if (!errorMessage.isNullOrBlank()) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFB71C1C),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        // Resend timer
-                        if (resendSeconds > 0) {
-                            Text(
-                                text = "إعادة إرسال الرمز خلال ${resendSeconds} ثانية",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MonoNeutralGray
-                            )
-                        } else {
-                            TextButton(
-                                onClick = {
-                                    expectedOtp = Random.nextInt(100000, 999999).toString()
-                                    otpValue = ""
-                                    resendSeconds = 45
-                                }
-                            ) {
-                                Text("إعادة إرسال الرمز الآن", color = MonoBlack, fontWeight = FontWeight.Bold)
                             }
                         }
 
-                        TextButton(onClick = { isOtpStep = false; otpValue = ""; errorMessage = null }) {
-                            Text("تغيير الرقم أو وسيلة الاستلام", color = MonoMidGray)
+                        if (!infoMessage.isNullOrBlank()) {
+                            Surface(
+                                color = RouteEmeraldSoft,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, RouteEmerald.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = infoMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RouteEmeraldDark,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                         }
-                    }
 
-                    // Verify Button
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp)
-                    ) {
                         Button(
                             onClick = {
-                                if (otpValue.length < 6) {
-                                    errorMessage = "يرجى إدخال الأرقام الستة كاملة."
-                                    return@Button
-                                }
-                                if (otpValue != expectedOtp) {
-                                    errorMessage = "رمز التحقق غير مطابق، راجع الرمز المعروض أعلاه."
-                                    return@Button
-                                }
-                                onOtpVerified(
-                                    OnboardingIdentity(
-                                        edition = selectedEdition,
-                                        contactLabel = contactDisplay,
-                                        displayName = fullName.trim(),
-                                        storeName = storeName.trim(),
-                                        commercialReg = commercialReg.trim(),
-                                        taxNumber = taxNumber.trim(),
-                                        commercialRegFileName = commercialFileName.trim(),
-                                        commercialRegUri = commercialFileUri.trim(),
-                                        vatEnabled = vatEnabled
-                                    )
-                                )
+                                if (primaryMethod == AuthPrimaryMethod.PHONE_WHATSAPP) requestWhatsAppCode()
+                                else submitEmailAuth()
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MonoBlack,
-                                contentColor = MonoWhite
-                            ),
+                            enabled = !isBusy && busyProvider == null,
+                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
-                                .testTag("verify_otp_submit_button")
+                                .testTag(
+                                    if (primaryMethod == AuthPrimaryMethod.PHONE_WHATSAPP) "send_otp_button"
+                                    else "email_auth_submit_button"
+                                )
                         ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MonoWhite, strokeWidth = 2.dp)
+                            } else {
+                                Text(
+                                    text = when {
+                                        primaryMethod == AuthPrimaryMethod.PHONE_WHATSAPP ->
+                                            if (isEnglish) "Continue with Phone / WhatsApp" else "المتابعة برقم الموبايل / واتساب"
+                                        authMode == AuthMode.REGISTER ->
+                                            if (isEnglish) "Create Email Account" else "إنشاء حساب بالبريد الإلكتروني"
+                                        else ->
+                                            if (isEnglish) "Sign In with Email" else "تسجيل الدخول بالبريد الإلكتروني"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(modifier = Modifier.weight(1f), color = MonoBorderLight)
                             Text(
-                                text = "تأكيد الرمز والمتابعة",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = if (isEnglish) "Or continue with" else "أو المتابعة عبر",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MonoMidGray,
                                 fontWeight = FontWeight.Bold
                             )
+                            HorizontalDivider(modifier = Modifier.weight(1f), color = MonoBorderLight)
                         }
+
+                        // Option 3: Google
+                        OutlinedButton(
+                            onClick = { triggerSocialSignIn(SocialAuthProvider.GOOGLE) },
+                            enabled = !isBusy && busyProvider == null,
+                            border = BorderStroke(1.2.dp, MonoBorderLight),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MonoWhite, contentColor = MonoBlack),
+                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag(SocialAuthProvider.GOOGLE.testTag)
+                        ) {
+                            if (busyProvider == SocialAuthProvider.GOOGLE) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MonoBlack)
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(24.dp).clip(CircleShape).background(Color(0xFFF3F4F6)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("G", fontWeight = FontWeight.ExtraBold, color = Color(0xFFDB4437), fontSize = 14.sp)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (isEnglish) "Continue with Google" else "المتابعة بحساب Google",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack
+                                )
+                            }
+                        }
+
+                        // Option 4: Apple
+                        Button(
+                            onClick = { triggerSocialSignIn(SocialAuthProvider.APPLE) },
+                            enabled = !isBusy && busyProvider == null,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag(SocialAuthProvider.APPLE.testTag)
+                        ) {
+                            if (busyProvider == SocialAuthProvider.APPLE) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MonoWhite)
+                            } else {
+                                Icon(Icons.Rounded.PhoneIphone, contentDescription = null, tint = MonoWhite, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isEnglish) "Continue with Apple" else "المتابعة بحساب Apple",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoWhite
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = if (isEnglish) "By continuing, you agree to Nagda Egypt's Terms & Privacy Policy."
+                            else "بالمتابعة، أنت توافق على الشروط والأحكام وسياسة الخصوصية.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MonoNeutralGray,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        )
                     }
                 }
             }
@@ -974,7 +939,7 @@ fun AuthOtpScreen(
 }
 
 @Composable
-private fun UnderlineAuthTab(
+private fun MethodTab(
     title: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -982,9 +947,10 @@ private fun UnderlineAuthTab(
 ) {
     Column(
         modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(top = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .height(48.dp)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Bottom
     ) {
         Text(
             text = title,
@@ -1003,59 +969,10 @@ private fun UnderlineAuthTab(
 }
 
 @Composable
-private fun OtpChannelRadioCard(
-    channel: OtpDeliveryChannel,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = if (selected) MonoBlack else MonoWhite,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) PremiumGold else MonoBorderLight
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .clickable(onClick = onClick)
-            .testTag(channel.testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .border(
-                            width = if (selected) 6.dp else 1.5.dp,
-                            color = if (selected) PremiumGold else MonoNeutralGray,
-                            shape = CircleShape
-                        )
-                )
-                Text(
-                    text = channel.labelAr,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (selected) MonoWhite else MonoBlack,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-
-            Icon(
-                imageVector = channel.icon,
-                contentDescription = null,
-                tint = if (selected && channel != OtpDeliveryChannel.WHATSAPP) PremiumGold else channel.iconTint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-    }
-}
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MonoWhite,
+    unfocusedContainerColor = MonoWhite,
+    focusedBorderColor = MonoBlack,
+    unfocusedBorderColor = MonoBorderLight,
+    focusedLabelColor = MonoBlack
+)

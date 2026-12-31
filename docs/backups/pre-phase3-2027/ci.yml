@@ -1,0 +1,70 @@
+name: Nagda Egypt CI
+
+on:
+  push:
+    branches: [ main, master, "feature/**" ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  android-verify:
+    name: Android Build, Unit Tests & Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Static Auth & Secret Safeguard Scan
+        run: |
+          if grep -rnIE 'signInAnonymously|signInWithEmailAndPassword|AIzaSy[0-9A-Za-z_-]{20,}|BEGIN PRIVATE KEY' app/src/main/ functions/ web-admin/ web-site/; then
+            echo "::error::Forbidden auth method or potential secret detected."
+            exit 1
+          fi
+          echo "Security grep clean."
+
+      - name: Check Gradle wrapper
+        run: chmod +x gradlew
+
+      - name: Compile Debug & Run Unit/Robolectric Tests
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+  backend-and-web-verify:
+    name: Cloud Functions, Firestore Rules & Web Portals Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: JavaScript Syntax Checks (All Modules)
+        run: |
+          for f in functions/*.js firestore.test.js web-admin/app.js web-admin/firebase-config.example.js web-admin/modules/*.js web-site/app.js; do
+            node --check "$f"
+          done
+          npm --prefix web-admin run check
+          npm --prefix web-site run check
+
+      - name: Run Backend Unit Tests
+        run: |
+          node --test --test-reporter=spec functions/commandCenter.test.js functions/sosWorkflow.test.js functions/platformControl.test.js functions/simulationCenter.test.js functions/slaWorkflow.test.js
+
+      - name: Install root test dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run Firestore Rules Emulator Tests
+        run: |
+          npx --yes firebase-tools@15.38.1 emulators:exec --only firestore --project demo-no-project \
+            "FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 node --test firestore.test.js"

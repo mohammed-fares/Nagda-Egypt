@@ -646,3 +646,65 @@ test('Operations escalations, contact logs, notes, and demand_gaps enforce RBAC 
   await assertFails(updateDoc(doc(opsDb, 'service_escalations/esc_1'), { escalationStatus: 'CLOSED' }));
   await assertFails(setDoc(doc(opsDb, 'operations_contact_logs/cl_2'), { channel: 'PHONE_CALL' }));
 });
+
+test('operational_reports allows Admin/Ops/Auditor read, denies Customer read, and blocks all client writes', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'operational_reports/rep_1'), {
+      reportId: 'rep_1',
+      reportType: 'DAILY_SUMMARY',
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  const custDb = testEnv.authenticatedContext('rep_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const adminDb = testEnv.authenticatedContext('rep_admin', { role: 'ADMIN', admin: true }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('rep_ops', { role: 'OPERATIONS' }).firestore(DB_ID);
+  const audDb = testEnv.authenticatedContext('rep_aud', { role: 'AUDITOR' }).firestore(DB_ID);
+
+  await assertFails(getDoc(doc(custDb, 'operational_reports/rep_1')));
+  await assertSucceeds(getDoc(doc(adminDb, 'operational_reports/rep_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'operational_reports/rep_1')));
+  await assertSucceeds(getDoc(doc(audDb, 'operational_reports/rep_1')));
+
+  await assertFails(setDoc(doc(adminDb, 'operational_reports/rep_2'), { reportType: 'SPOOF' }));
+  await assertFails(updateDoc(doc(opsDb, 'operational_reports/rep_1'), { reportType: 'TAMPERED' }));
+  await assertFails(deleteDoc(doc(audDb, 'operational_reports/rep_1')));
+});
+
+test('SLA incidents, delay cases, penalties, compensations enforce RBAC scoping and whatsapp_otp_challenges blocks all client access', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminFs = ctx.firestore(DB_ID);
+    await setDoc(doc(adminFs, 'late_arrival_incidents/inc_1'), { ticketId: 't1', technicianUid: 'sla_tech', excuseStatus: 'NONE' });
+    await setDoc(doc(adminFs, 'delay_support_cases/delay_1'), { ticketId: 't1', customerUid: 'sla_cust', status: 'OPEN' });
+    await setDoc(doc(adminFs, 'technician_penalties/pen_1'), { technicianUid: 'sla_tech', amountEgp: 50 });
+    await setDoc(doc(adminFs, 'customer_compensations/comp_1'), { customerUid: 'sla_cust', amountEgp: 100 });
+    await setDoc(doc(adminFs, 'whatsapp_otp_challenges/wa_1'), { uid: 'sla_cust', otpHash: 'secret' });
+  });
+
+  const custDb = testEnv.authenticatedContext('sla_cust', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const techDb = testEnv.authenticatedContext('sla_tech', { role: 'TECHNICIAN', verified: true }).firestore(DB_ID);
+  const otherDb = testEnv.authenticatedContext('sla_other', { role: 'CUSTOMER' }).firestore(DB_ID);
+  const opsDb = testEnv.authenticatedContext('sla_ops', { role: 'OPERATIONS' }).firestore(DB_ID);
+  const ownerDb = testEnv.authenticatedContext('sla_owner', { role: 'OWNER', admin: true }).firestore(DB_ID);
+
+  // Scoped participant reads
+  await assertSucceeds(getDoc(doc(techDb, 'late_arrival_incidents/inc_1')));
+  await assertSucceeds(getDoc(doc(techDb, 'technician_penalties/pen_1')));
+  await assertFails(getDoc(doc(otherDb, 'technician_penalties/pen_1')));
+  await assertSucceeds(getDoc(doc(custDb, 'delay_support_cases/delay_1')));
+  await assertSucceeds(getDoc(doc(custDb, 'customer_compensations/comp_1')));
+  await assertFails(getDoc(doc(otherDb, 'customer_compensations/comp_1')));
+  await assertSucceeds(getDoc(doc(opsDb, 'late_arrival_incidents/inc_1')));
+
+  // Direct client writes strictly denied even for OWNER
+  await assertFails(setDoc(doc(ownerDb, 'technician_penalties/pen_2'), { amountEgp: 100 }));
+  await assertFails(setDoc(doc(ownerDb, 'customer_compensations/comp_2'), { amountEgp: 100 }));
+
+  // WhatsApp OTP challenges strictly inaccessible to ALL clients including OWNER
+  await assertFails(getDoc(doc(custDb, 'whatsapp_otp_challenges/wa_1')));
+  await assertFails(getDoc(doc(ownerDb, 'whatsapp_otp_challenges/wa_1')));
+  await assertFails(setDoc(doc(custDb, 'whatsapp_otp_challenges/wa_2'), { otpHash: 'hack' }));
+});
+
+

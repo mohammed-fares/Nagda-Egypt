@@ -25,11 +25,11 @@ jobs:
 
       - name: Static Auth & Secret Safeguard Scan
         run: |
-          if grep -rnIE 'signInAnonymously|signInWithEmailAndPassword|AIzaSy[0-9A-Za-z_-]{20,}|BEGIN PRIVATE KEY' app/src/main/ functions/ web-admin/ web-site/; then
-            echo "::error::Forbidden auth method or potential secret detected."
+          if grep -rnIE 'signInAnonymously|AIzaSy[0-9A-Za-z_-]{20,}|BEGIN PRIVATE KEY' app/src/main/ functions/ web-admin/ web-site/; then
+            echo "::error::Forbidden anonymous auth or potential secret detected."
             exit 1
           fi
-          echo "Security grep clean."
+          echo "Security grep clean (Firebase Email/Password explicitly authorized by OWNER; anonymous auth & secrets still blocked)."
 
       - name: Check Gradle wrapper
         run: chmod +x gradlew
@@ -49,14 +49,17 @@ jobs:
         with:
           node-version: "22"
 
-      - name: JavaScript Syntax Checks
+      - name: JavaScript Syntax Checks (All Modules)
         run: |
-          node --check functions/index.js
-          node --check functions/marketingDispatcher.js
-          node --check firestore.test.js
-          node --check web-admin/app.js
-          node --check web-admin/firebase-config.example.js
-          node --check web-site/app.js
+          for f in functions/*.js firestore.test.js web-admin/app.js web-admin/firebase-config.example.js web-admin/modules/*.js web-site/app.js; do
+            node --check "$f"
+          done
+          npm --prefix web-admin run check
+          npm --prefix web-site run check
+
+      - name: Run Backend Unit Tests
+        run: |
+          node --test --test-reporter=spec functions/commandCenter.test.js functions/sosWorkflow.test.js functions/platformControl.test.js functions/simulationCenter.test.js functions/slaWorkflow.test.js functions/phase3Integration.test.js functions/authRepair.test.js
 
       - name: Install root test dependencies
         run: npm install --no-audit --no-fund

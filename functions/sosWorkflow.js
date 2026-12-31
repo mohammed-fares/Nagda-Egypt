@@ -1,9 +1,12 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { FieldValue } = require("firebase-admin/firestore");
 const {
+  INVOICEABLE_SOS_STATUSES,
   filterChatAntiFraud,
   redactTicketForTechnician,
   generateFourDigitOtp,
+  computeServerInvoice,
+  resolveServerPaymentAmount,
 } = require("./sosEngine");
 const {
   DEFAULT_PRICING_CONFIG,
@@ -56,9 +59,7 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
     if (!Number.isFinite(safeLat) || safeLat < -90 || safeLat > 90 || !Number.isFinite(safeLng) || safeLng < -180 || safeLng > 180) {
       throw new HttpsError("invalid-argument", "Invalid GPS coordinates.");
     }
-    const safeDeposit = Number.isInteger(Number(depositAmount))
-      ? Math.min(Math.max(Number(depositAmount), 0), 50000)
-      : 150;
+    // Note: Client-supplied depositAmount is intentionally ignored; server pricing_config is authoritative.
 
     const ticketRef = isValidId(idempotencyKey)
       ? db().collection("sos_tickets").doc(`sos_${idempotencyKey}`)
@@ -92,7 +93,7 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
       if (lockSnap.exists && lockSnap.data().activeTicketId && lockSnap.data().activeTicketId !== ticketId) {
         throw new HttpsError(
           "already-exists",
-          "You already have an active SOS request. Please track or cancel your current request before creating a new one.",
+          "لديك طلب إغاثة قائم بالفعل. يمكنك متابعة حالة الطلب الحالي، ولن تتمكن من إنشاء تشخيص أو طلب إغاثة جديد حتى انتهاء العملية الحالية.",
           { activeTicketId: lockSnap.data().activeTicketId }
         );
       }
@@ -105,7 +106,7 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
         distanceKm,
       });
 
-      const resolvedDeposit = safeDeposit > 0 ? safeDeposit : pricingSnapshot.baseDispatchFeeEgp;
+      const resolvedDeposit = Math.max(0, Math.round(Number(pricingSnapshot.baseDispatchFeeEgp || DEFAULT_PRICING_CONFIG.baseDispatchFeeEgp)));
       const busyMessageAr = dispatchCfg.busyMessageAr || DEFAULT_DISPATCH_CONFIG.busyMessageAr;
       const busyMessageEn = dispatchCfg.busyMessageEn || DEFAULT_DISPATCH_CONFIG.busyMessageEn;
 
@@ -222,6 +223,7 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
       };
     });
 
+    let notifiedTechniciansCount = 0;
     if (!created.deduplicated) {
       await sendSafeNotification({
         targetUid: auth.uid,
@@ -232,6 +234,39 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
         category: "SOS",
         ticketId,
       });
+
+      // Notify eligible available technicians without exposing phone, OTP, or exact GPS
+      if (!routeToWaitlist) {
+        try {
+          const techSnap = await db()
+            .collection("technician_profiles")
+            .where("availabilityState", "==", "AVAILABLE")
+            .limit(10)
+            .get();
+          const dispatchTargets = [];
+          techSnap.forEach((doc) => {
+            const techUid = doc.id;
+            const d = doc.data() || {};
+            if (techUid !== auth.uid && d.availability !== false) {
+              dispatchTargets.push(techUid);
+            }
+          });
+          await Promise.all(
+            dispatchTargets.map((techUid) =>
+              sendSafeNotification({
+                targetUid: techUid,
+                title: "بلاغ نجدة جديد قريب منك",
+                body: `عطل: ${String(category).slice(0, 40)} • المنطقة: ${String(address || "القاهرة الكبرى").slice(0, 40)}`,
+                category: "SOS",
+                ticketId,
+              }).catch(() => null)
+            )
+          );
+          notifiedTechniciansCount = dispatchTargets.length;
+        } catch (_) {
+          // Best-effort dispatch fan-out; ticket remains searchable in sos_tickets
+        }
+      }
     }
 
     return {
@@ -239,6 +274,7 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
       ticketId,
       status: created.status,
       deduplicated: created.deduplicated,
+      notifiedTechniciansCount,
       correlationId,
       pricingSnapshot: created.pricingSnapshot,
       busyMessageAr: created.busyMessageAr || null,
@@ -397,36 +433,77 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
    */
   const createPaymentIntent = onCall(async (request) => {
     const auth = assertSignedIn(request);
-    const { ticketId, amountEgp } = request.data || {};
+    const { ticketId, idempotencyKey = "" } = request.data || {};
     if (!isValidId(ticketId)) {
       throw new HttpsError("invalid-argument", "Invalid ticketId.");
     }
-    const amount = Number(amountEgp);
-    if (!Number.isInteger(amount) || amount < 10 || amount > 500000) {
-      throw new HttpsError("invalid-argument", "Invalid payment amount.");
+
+    const [ticketSnap, invSnap] = await Promise.all([
+      db().collection("sos_tickets").doc(ticketId).get(),
+      db().collection("invoices").doc(`inv_${ticketId}`).get(),
+    ]);
+    if (!ticketSnap.exists) {
+      throw new HttpsError("not-found", "Ticket not found.");
     }
+
+    const resolved = resolveServerPaymentAmount({
+      ticket: ticketSnap.data(),
+      invoice: invSnap.exists ? invSnap.data() : null,
+      callerUid: auth.uid,
+      callerIsOps: isCallerOps(auth),
+    });
+    if (!resolved.ok) {
+      const code = resolved.reason === "NOT_TICKET_OWNER" ? "permission-denied" : "failed-precondition";
+      throw new HttpsError(code, `Cannot create payment intent: ${resolved.reason}`);
+    }
+
     const providerConfigured = Boolean(process.env.PAYMENT_PROVIDER_API_KEY);
     if (!providerConfigured) {
       return {
         ok: false,
         status: "PAYMENT_PROVIDER_NOT_CONFIGURED",
+        authoritativeAmountEgp: resolved.amountEgp,
+        amountSource: resolved.source,
         message: "Payment gateway credentials (Paymob/Stripe) are not configured on this environment.",
       };
     }
-    const payRef = db().collection("payments").doc();
+
+    const payId = isValidId(idempotencyKey) ? `pay_${idempotencyKey}` : db().collection("payments").doc().id;
+    const payRef = db().collection("payments").doc(payId);
+    const existingPay = await payRef.get();
+    if (existingPay.exists) {
+      return {
+        ok: true,
+        paymentId: payRef.id,
+        status: existingPay.data().status,
+        amountEgp: existingPay.data().amountEgp,
+        deduplicated: true,
+      };
+    }
+
     await payRef.set({
       paymentId: payRef.id,
       ticketId,
+      invoiceId: resolved.invoiceId,
       payerUid: auth.uid,
-      amountEgp: amount,
+      amountEgp: resolved.amountEgp,
+      amountSource: resolved.source,
       status: "PENDING_PROVIDER",
       createdAt: FieldValue.serverTimestamp(),
     });
-    return { ok: true, paymentId: payRef.id, status: "PENDING_PROVIDER" };
+    return {
+      ok: true,
+      paymentId: payRef.id,
+      amountEgp: resolved.amountEgp,
+      amountSource: resolved.source,
+      status: "PENDING_PROVIDER",
+      deduplicated: false,
+    };
   });
 
   /**
    * Issue a server-verified invoice record linked to an SOS ticket.
+   * Uses locked ticket pricingSnapshot VAT%, validates billable status, and prevents silent overwrite.
    */
   const issueInvoice = onCall(async (request) => {
     const auth = assertSignedIn(request);
@@ -435,55 +512,90 @@ function createSosWorkflowHandlers({ db, getCallerRole, isCallerOps, isCallerAdm
     if (!isValidId(ticketId)) {
       throw new HttpsError("invalid-argument", "Invalid ticketId.");
     }
-    const repair = Number(repairAmountEgp);
-    const parts = Number(partsAmountEgp);
-    if (!Number.isInteger(repair) || repair < 0 || !Number.isInteger(parts) || parts < 0) {
-      throw new HttpsError("invalid-argument", "Invalid invoice amounts.");
-    }
 
-    const ticketSnap = await db().collection("sos_tickets").doc(ticketId).get();
-    if (!ticketSnap.exists) {
-      throw new HttpsError("not-found", "Ticket not found.");
-    }
-    const ticket = ticketSnap.data();
-    const allowed =
-      isCallerOps(auth) ||
-      isCallerAdmin(auth) ||
-      (isVerifiedTech(auth) && ticket.assignedTechUid === auth.uid);
-    if (!allowed) {
-      throw new HttpsError("permission-denied", "Only assigned verified technician or Ops/Admin may issue invoices.");
-    }
-
-    const deposit = Number(ticket.finance?.depositAmount || 0);
-    const subtotal = repair + parts + deposit;
-    const vat = Math.round(subtotal * 0.14);
-    const total = subtotal + vat;
-
+    const ticketRef = db().collection("sos_tickets").doc(ticketId);
     const invRef = db().collection("invoices").doc(`inv_${ticketId}`);
-    await invRef.set({
-      invoiceId: invRef.id,
-      ticketId,
-      customerUid: ticket.ownerUid,
-      technicianUid: ticket.assignedTechUid || auth.uid,
-      depositAmountEgp: deposit,
-      repairAmountEgp: repair,
-      partsAmountEgp: parts,
-      vatEgp: vat,
-      totalEgp: total,
-      status: "ISSUED",
-      note: String(note || "").slice(0, 300),
-      createdAt: FieldValue.serverTimestamp(),
+    const pricingRef = db().collection("system_settings").doc("pricing_config");
+
+    const invResult = await db().runTransaction(async (tx) => {
+      const [ticketSnap, existingInvSnap, pricingSnap] = await Promise.all([
+        tx.get(ticketRef),
+        tx.get(invRef),
+        tx.get(pricingRef),
+      ]);
+      if (!ticketSnap.exists) {
+        throw new HttpsError("not-found", "Ticket not found.");
+      }
+      const ticket = ticketSnap.data();
+      const allowed =
+        isCallerOps(auth) ||
+        isCallerAdmin(auth) ||
+        (isVerifiedTech(auth) && ticket.assignedTechUid === auth.uid);
+      if (!allowed) {
+        throw new HttpsError("permission-denied", "Only assigned verified technician or Ops/Admin may issue invoices.");
+      }
+      if (!INVOICEABLE_SOS_STATUSES.includes(ticket.status) && !isCallerOps(auth)) {
+        throw new HttpsError("failed-precondition", `Cannot issue invoice while ticket status is ${ticket.status}.`);
+      }
+      if (existingInvSnap.exists) {
+        const cur = existingInvSnap.data();
+        return {
+          deduplicated: true,
+          invoiceId: cur.invoiceId || invRef.id,
+          totalEgp: cur.totalEgp,
+          vatEgp: cur.vatEgp,
+          vatPct: cur.vatPct ?? 14,
+        };
+      }
+
+      const vatPct =
+        ticket.pricingSnapshot?.vatPct ??
+        (pricingSnap.exists ? pricingSnap.data().vatPct : DEFAULT_PRICING_CONFIG.vatPct);
+      const calc = computeServerInvoice({
+        repairAmountEgp,
+        partsAmountEgp,
+        depositAmountEgp: Number(ticket.finance?.depositAmount || 0),
+        vatPct,
+      });
+      if (!calc.ok) {
+        throw new HttpsError("invalid-argument", calc.error);
+      }
+
+      tx.set(invRef, {
+        invoiceId: invRef.id,
+        ticketId,
+        customerUid: ticket.ownerUid,
+        technicianUid: ticket.assignedTechUid || auth.uid,
+        depositAmountEgp: calc.depositAmountEgp,
+        repairAmountEgp: calc.repairAmountEgp,
+        partsAmountEgp: calc.partsAmountEgp,
+        subtotalEgp: calc.subtotalEgp,
+        vatPct: calc.vatPct,
+        vatEgp: calc.vatEgp,
+        totalEgp: calc.totalEgp,
+        status: "ISSUED",
+        note: String(note || "").slice(0, 300),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      await writeAuditLog(tx, {
+        actorUid: auth.uid,
+        actorRole: callerRole,
+        action: "ISSUE_INVOICE",
+        targetPath: `invoices/${invRef.id}`,
+        metadata: { ticketId, totalEgp: calc.totalEgp, vatPct: calc.vatPct },
+      });
+
+      return {
+        deduplicated: false,
+        invoiceId: invRef.id,
+        totalEgp: calc.totalEgp,
+        vatEgp: calc.vatEgp,
+        vatPct: calc.vatPct,
+      };
     });
 
-    await writeAuditLog(null, {
-      actorUid: auth.uid,
-      actorRole: callerRole,
-      action: "ISSUE_INVOICE",
-      targetPath: `invoices/${invRef.id}`,
-      metadata: { ticketId, totalEgp: total },
-    });
-
-    return { ok: true, invoiceId: invRef.id, totalEgp: total, vatEgp: vat };
+    return { ok: true, ...invResult };
   });
 
   /**

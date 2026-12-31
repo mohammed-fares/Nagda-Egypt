@@ -170,6 +170,176 @@ class NagdaFunctionsClient(
             ?: throw IllegalStateException("تعذر إنشاء طلب الشراء على الخادم.")
     }
 
+    suspend fun checkActiveSosGuard(): Result<Map<*, *>> = callMap(
+        name = "checkActiveSosGuard",
+        payload = emptyMap()
+    )
+
+    suspend fun reportTechnicianDelay(
+        ticketId: String,
+        problemDescription: String
+    ): Result<Map<*, *>> = callMap(
+        name = "reportTechnicianDelay",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "problemDescription" to problemDescription.take(1000)
+        )
+    )
+
+    suspend fun cancelSosAfterDeadline(
+        ticketId: String,
+        reason: String = "TECHNICIAN_DEADLINE_EXPIRED"
+    ): Result<Map<*, *>> = callMap(
+        name = "cancelSosAfterDeadline",
+        payload = mapOf(
+            "ticketId" to ticketId,
+            "reason" to reason.take(120)
+        )
+    )
+
+    suspend fun submitLateArrivalExcuse(
+        ticketId: String,
+        reasonCode: String,
+        description: String,
+        evidenceRef: String = "",
+        lat: Double? = null,
+        lng: Double? = null
+    ): Result<Map<*, *>> = callMap(
+        name = "submitLateArrivalExcuse",
+        payload = buildMap {
+            put("ticketId", ticketId)
+            put("reasonCode", reasonCode.uppercase())
+            put("description", description.take(1000))
+            if (evidenceRef.isNotBlank()) put("evidenceRef", evidenceRef.take(300))
+            if (lat != null) put("lat", lat)
+            if (lng != null) put("lng", lng)
+        }
+    )
+
+    suspend fun requestWhatsAppOtp(
+        rawPhone: String,
+        purpose: String = "PHONE_VERIFICATION"
+    ): Result<Map<*, *>> = callMap(
+        name = "requestWhatsAppOtp",
+        payload = mapOf(
+            "rawPhone" to rawPhone.trim(),
+            "purpose" to purpose.uppercase(),
+            "channel" to "WHATSAPP"
+        )
+    )
+
+    suspend fun verifyWhatsAppOtp(
+        code: String,
+        purpose: String = "PHONE_VERIFICATION"
+    ): Result<Map<*, *>> = callMap(
+        name = "verifyWhatsAppOtp",
+        payload = mapOf(
+            "code" to code.trim(),
+            "purpose" to purpose.uppercase()
+        )
+    )
+
+    suspend fun createPaymentIntent(
+        ticketId: String,
+        idempotencyKey: String? = null
+    ): Result<Map<*, *>> = callMap(
+        name = "createPaymentIntent",
+        payload = buildMap {
+            put("ticketId", ticketId)
+            if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
+        }
+    )
+
+    suspend fun getAvailableSosTickets(): Result<Map<*, *>> = callMap(
+        name = "getAvailableSosTickets",
+        payload = emptyMap()
+    )
+
+    suspend fun requestWalletWithdrawal(
+        amountEgp: Int,
+        method: String = "INSTAPAY",
+        destinationHint: String = "",
+        idempotencyKey: String
+    ): Result<Map<*, *>> = callMap(
+        name = "requestWalletWithdrawal",
+        payload = mapOf(
+            "amountEgp" to amountEgp,
+            "method" to method.uppercase(),
+            "destinationHint" to destinationHint.take(80),
+            "idempotencyKey" to idempotencyKey
+        )
+    )
+
+    suspend fun registerDeviceToken(
+        token: String,
+        deviceId: String,
+        role: String
+    ): Result<Map<*, *>> = callMap(
+        name = "registerDeviceToken",
+        payload = mapOf(
+            "token" to token,
+            "deviceId" to deviceId,
+            "platform" to "ANDROID",
+            "role" to role.uppercase()
+        )
+    )
+
+    suspend fun requestWhatsAppAuthOtp(
+        rawPhone: String,
+        countryCode: String = "+20",
+        mode: String = "REGISTER",
+        fullName: String = "",
+        requestedRole: String = "CUSTOMER"
+    ): Result<Map<*, *>> = callMap(
+        name = "requestWhatsAppAuthOtp",
+        payload = mapOf(
+            "rawPhone" to rawPhone.trim(),
+            "countryCode" to countryCode.trim(),
+            "mode" to mode.uppercase(),
+            "fullName" to fullName.trim(),
+            "requestedRole" to requestedRole.uppercase(),
+            "channel" to "WHATSAPP"
+        )
+    )
+
+    suspend fun verifyWhatsAppAuthOtp(
+        challengeId: String,
+        code: String,
+        storeName: String = "",
+        commercialReg: String = "",
+        taxNumber: String = ""
+    ): Result<Map<*, *>> = callMap(
+        name = "verifyWhatsAppAuthOtp",
+        payload = buildMap {
+            put("challengeId", challengeId.trim())
+            put("code", code.trim())
+            if (storeName.isNotBlank()) put("storeName", storeName.trim())
+            if (commercialReg.isNotBlank()) put("commercialReg", commercialReg.trim())
+            if (taxNumber.isNotBlank()) put("taxNumber", taxNumber.trim())
+        }
+    )
+
+    suspend fun completeAccountProfileAfterAuth(
+        displayName: String = "",
+        district: String = "مدينة نصر",
+        requestedRole: String = "CUSTOMER",
+        storeName: String = "",
+        commercialReg: String = "",
+        taxNumber: String = "",
+        providerLabel: String = ""
+    ): Result<Map<*, *>> = callMap(
+        name = "completeAccountProfileAfterAuth",
+        payload = buildMap {
+            if (displayName.isNotBlank()) put("displayName", displayName.trim())
+            put("district", district.trim().ifBlank { "مدينة نصر" })
+            put("requestedRole", requestedRole.uppercase())
+            if (storeName.isNotBlank()) put("storeName", storeName.trim())
+            if (commercialReg.isNotBlank()) put("commercialReg", commercialReg.trim())
+            if (taxNumber.isNotBlank()) put("taxNumber", taxNumber.trim())
+            if (providerLabel.isNotBlank()) put("providerLabel", providerLabel.trim())
+        }
+    )
+
     private suspend fun callMap(
         name: String,
         payload: Map<String, Any>

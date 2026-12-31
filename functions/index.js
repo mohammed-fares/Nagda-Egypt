@@ -6,11 +6,25 @@ const {
   publishToGoogleAds,
   publishToTikTokAds,
 } = require("./marketingDispatcher");
-const { canAssignTechnicianToTicket } = require("./sosEngine");
+const { canAssignTechnicianToTicket, shouldLockOtpAttempts, MAX_OTP_FAILED_ATTEMPTS } = require("./sosEngine");
 const { createSosWorkflowHandlers } = require("./sosWorkflow");
 const { isTerminalSosStatus, buildCorrelationId } = require("./platformEngine");
 const { createPlatformControlHandlers } = require("./platformControl");
 const { createSimulationCenterHandlers } = require("./simulationCenter");
+const {
+  DEFAULT_SLA_POLICY_CONFIG,
+  computeArrivalDeadline,
+  resolveCancelVsArrivalRace,
+} = require("./slaEngine");
+const { createSlaWorkflowHandlers } = require("./slaWorkflow");
+const { readWhatsAppConfig } = require("./whatsappClient");
+const {
+  readPaymobConfig,
+  verifyPaymobHmac,
+  classifyPaymobTransaction,
+  canApplyPaymobStatusTransition,
+} = require("./paymobClient");
+const { createWhatsAppAuthHandlers } = require("./whatsappAuth");
 
 admin.initializeApp();
 
@@ -406,6 +420,24 @@ exports.transitionSosTicket = onCall(async (request) => {
         );
       }
       updates.assignedTechUid = isCallerOps(auth) && isValidId(assignedTechUid) ? assignedTechUid : auth.uid;
+      if (!ticket.sla?.arrivalDeadlineMs) {
+        const slaSnap = await tx.get(db().collection("system_settings").doc("sla_policy_config"));
+        const slaPolicy = slaSnap.exists
+          ? { ...DEFAULT_SLA_POLICY_CONFIG, ...slaSnap.data() }
+          : DEFAULT_SLA_POLICY_CONFIG;
+        const deadline = computeArrivalDeadline({
+          assignedAtMs: Date.now(),
+          etaMinutes: slaPolicy.defaultEtaMinutes,
+          gracePeriodMinutes: slaPolicy.gracePeriodMinutes,
+        });
+        updates.sla = {
+          ...deadline,
+          policyVersion: Number(slaPolicy.version || 1),
+          arrivalVerified: false,
+          activeExtension: false,
+          extensions: [],
+        };
+      }
     }
     if (targetStatus === "REJECTED" && fromStatus === "ASSIGNED") {
       updates.assignedTechUid = null;
@@ -535,15 +567,32 @@ exports.verifyArrivalAndReleaseDeposit = onCall(async (request) => {
       throw new HttpsError("failed-precondition", "Ticket is not awaiting arrival.");
     }
 
-    const storedOtp = secretSnap.exists ? secretSnap.data().arrivalOtp : finance.arrivalOtp;
+    const secretData = secretSnap.exists ? secretSnap.data() : {};
+    const failedAttempts = Number(secretData.otpFailedAttempts || 0);
+    if (shouldLockOtpAttempts(failedAttempts)) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Arrival OTP locked after ${MAX_OTP_FAILED_ATTEMPTS} failed attempts. Escalate to operations.`
+      );
+    }
+
+    const storedOtp = secretSnap.exists ? secretData.arrivalOtp : finance.arrivalOtp;
     if (!storedOtp || String(storedOtp) !== enteredOtp.trim()) {
+      const nextFailed = failedAttempts + 1;
+      if (secretSnap.exists) {
+        tx.update(secretRef, {
+          otpFailedAttempts: nextFailed,
+          lastFailedOtpAt: FieldValue.serverTimestamp(),
+        });
+      }
       await writeAuditLog(tx, {
         actorUid: auth.uid,
         actorRole: callerRole,
-        action: "ARRIVAL_OTP_FAILED",
+        action: shouldLockOtpAttempts(nextFailed) ? "ARRIVAL_OTP_LOCKED" : "ARRIVAL_OTP_FAILED",
         targetPath: `sos_tickets/${ticketId}`,
+        metadata: { failedAttempts: nextFailed },
       });
-      return { verified: false };
+      return { verified: false, locked: shouldLockOtpAttempts(nextFailed) };
     }
 
     const depositAmount = Number.isInteger(finance.depositAmount) ? finance.depositAmount : 0;
@@ -552,9 +601,18 @@ exports.verifyArrivalAndReleaseDeposit = onCall(async (request) => {
     const ledgerRef = userRef ? userRef.collection("walletTransactions").doc(`escrow_${ticketId}`) : null;
     const existingLedger = ledgerRef ? await tx.get(ledgerRef) : null;
 
+    const race = resolveCancelVsArrivalRace({ ticket, action: "VERIFY_ARRIVAL" });
+    if (!race.ok) {
+      throw new HttpsError("failed-precondition", `Cannot verify arrival: ${race.reason}`, {
+        winner: race.winner,
+      });
+    }
+
     tx.update(ticketRef, {
       status: "ARRIVED",
       "finance.depositStatus": "RELEASED",
+      "sla.arrivalVerified": true,
+      "sla.actualVerifiedArrivalAtMs": Date.now(),
       updatedAt: FieldValue.serverTimestamp(),
     });
 
@@ -844,3 +902,146 @@ exports.executeSimulationScenario = simulationCenterHandlers.executeSimulationSc
 exports.manageServiceEscalation = simulationCenterHandlers.manageServiceEscalation;
 exports.recordDemandGap = simulationCenterHandlers.recordDemandGap;
 exports.getSimulationDashboardSummary = simulationCenterHandlers.getSimulationDashboardSummary;
+
+// 42–51. SOS Duplicate Guard, SLA Deadlines, Delay Support, Penalty-Free Cancel, Penalties, Compensations & WhatsApp-Only OTP
+const slaWorkflowHandlers = createSlaWorkflowHandlers({
+  db,
+  getCallerRole,
+  isCallerOps,
+  isCallerAdmin,
+  writeAuditLog,
+  sendSafeNotification,
+});
+
+exports.checkActiveSosGuard = slaWorkflowHandlers.checkActiveSosGuard;
+exports.reportTechnicianDelay = slaWorkflowHandlers.reportTechnicianDelay;
+exports.extendSosArrivalDeadline = slaWorkflowHandlers.extendSosArrivalDeadline;
+exports.cancelSosAfterDeadline = slaWorkflowHandlers.cancelSosAfterDeadline;
+exports.submitLateArrivalExcuse = slaWorkflowHandlers.submitLateArrivalExcuse;
+exports.decideLateArrivalIncident = slaWorkflowHandlers.decideLateArrivalIncident;
+exports.updateSlaPolicyConfig = slaWorkflowHandlers.updateSlaPolicyConfig;
+exports.requestWhatsAppOtp = slaWorkflowHandlers.requestWhatsAppOtp;
+exports.verifyWhatsAppOtp = slaWorkflowHandlers.verifyWhatsAppOtp;
+exports.listSlaIncidents = slaWorkflowHandlers.listSlaIncidents;
+
+// 52. Paymob Sandbox/Production HMAC-Verified Webhook (idempotent, fail-closed)
+exports.paymobWebhook = onRequest({ cors: false }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ ok: false, error: "Method not allowed" });
+    return;
+  }
+  const cfg = readPaymobConfig();
+  if (!cfg.configured) {
+    res.status(503).json({ ok: false, status: "PAYMOB_NOT_CONFIGURED", mode: cfg.mode });
+    return;
+  }
+
+  const receivedHmac = String(req.query?.hmac || req.headers["x-paymob-hmac"] || "").trim();
+  const txObj = req.body?.obj || req.body;
+  if (!verifyPaymobHmac({ txObj, receivedHmac, hmacSecret: cfg.hmacSecret })) {
+    res.status(401).json({ ok: false, error: "INVALID_HMAC_SIGNATURE" });
+    return;
+  }
+
+  const event = classifyPaymobTransaction(txObj);
+  if (!event.merchantOrderId || !isValidId(event.merchantOrderId)) {
+    res.status(400).json({ ok: false, error: "MISSING_OR_INVALID_MERCHANT_ORDER_ID" });
+    return;
+  }
+
+  const payRef = db().collection("payments").doc(event.merchantOrderId);
+  try {
+    const result = await db().runTransaction(async (tx) => {
+      const snap = await tx.get(payRef);
+      if (!snap.exists) {
+        return { ok: false, statusCode: 404, error: "PAYMENT_NOT_FOUND" };
+      }
+      const pay = snap.data() || {};
+      if (Number.isInteger(pay.amountEgp) && event.amountEgp > 0 && pay.amountEgp !== event.amountEgp) {
+        return { ok: false, statusCode: 409, error: "AMOUNT_MISMATCH" };
+      }
+
+      const tr = canApplyPaymobStatusTransition(pay.status || "PENDING_PROVIDER", event.status);
+      if (!tr.ok) {
+        return { ok: false, statusCode: 409, error: tr.reason };
+      }
+      if (tr.deduplicated) {
+        return { ok: true, statusCode: 200, deduplicated: true, status: tr.nextStatus };
+      }
+
+      tx.update(payRef, {
+        status: tr.nextStatus,
+        providerMode: cfg.mode,
+        providerTransactionId: event.transactionId,
+        webhookVerifiedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      if (pay.ticketId && isValidId(pay.ticketId)) {
+        const ticketRef = db().collection("sos_tickets").doc(pay.ticketId);
+        if (tr.nextStatus === "CAPTURED") {
+          tx.update(ticketRef, { "finance.depositStatus": "CAPTURED", updatedAt: FieldValue.serverTimestamp() });
+        } else if (tr.nextStatus === "REFUNDED" || tr.nextStatus === "VOIDED") {
+          tx.update(ticketRef, {
+            "finance.depositStatus": tr.nextStatus === "REFUNDED" ? "REFUNDED" : "VOIDED",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+      }
+
+      await writeAuditLog(tx, {
+        actorUid: "paymob_webhook",
+        actorRole: "SYSTEM",
+        action: `PAYMOB_WEBHOOK_${tr.nextStatus}`,
+        targetPath: `payments/${payRef.id}`,
+        metadata: {
+          mode: cfg.mode,
+          transactionId: event.transactionId,
+          amountEgp: event.amountEgp,
+        },
+      });
+
+      return { ok: true, statusCode: 200, deduplicated: false, status: tr.nextStatus };
+    });
+
+    res.status(result.statusCode).json(result);
+  } catch (_) {
+    res.status(500).json({ ok: false, error: "WEBHOOK_PROCESSING_FAILED" });
+  }
+});
+
+// 53. Read-only Ops/Admin external integration readiness check (booleans only; never returns secrets)
+exports.getIntegrationReadinessStatus = onCall(async (request) => {
+  const auth = assertSignedIn(request);
+  if (!isCallerOps(auth) && !isCallerAdmin(auth)) {
+    throw new HttpsError("permission-denied", "Ops or Admin privileges required.");
+  }
+  const wa = readWhatsAppConfig();
+  const pm = readPaymobConfig();
+  return {
+    ok: true,
+    checkedAtIso: new Date().toISOString(),
+    databaseId: DATABASE_ID,
+    whatsappBusiness: {
+      configured: wa.configured,
+      templateName: wa.templateName,
+      templateLang: wa.templateLang,
+    },
+    paymob: {
+      configured: pm.configured,
+      mode: pm.mode,
+    },
+    legacyPaymentFlagPresent: Boolean(process.env.PAYMENT_PROVIDER_API_KEY),
+  };
+});
+
+// 54–56. Standalone WhatsApp-OTP Auth (Custom Token, zero Google/Apple prerequisite) & Safe Profile Completion
+const whatsappAuthHandlers = createWhatsAppAuthHandlers({
+  db,
+  getCallerRole,
+  writeAuditLog,
+});
+
+exports.requestWhatsAppAuthOtp = whatsappAuthHandlers.requestWhatsAppAuthOtp;
+exports.verifyWhatsAppAuthOtp = whatsappAuthHandlers.verifyWhatsAppAuthOtp;
+exports.completeAccountProfileAfterAuth = whatsappAuthHandlers.completeAccountProfileAfterAuth;

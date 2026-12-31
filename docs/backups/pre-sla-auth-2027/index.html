@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nagda Egypt — Executive Command Center</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <div class="plus"></div>
+          <div class="u-shape"></div>
+        </div>
+        <div>
+          <p class="brand-title" id="brandTitle">نجدة مصر — مركز القيادة</p>
+          <p class="brand-sub" id="brandSub">الإدارة الذكية والتحكم الشامل</p>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList" aria-label="الأقسام الرئيسية"></nav>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn mobile-menu-btn" id="menuToggleBtn" type="button">☰</button>
+          <h1 class="page-title" id="pageTitle">النظرة التنفيذية</h1>
+        </div>
+        <div class="topbar-right">
+          <span class="badge gray" id="roleBadge">OFFLINE PREVIEW</span>
+          <button class="btn" id="langToggleBtn" type="button">EN</button>
+          <button class="btn" id="refreshBtn" type="button">تحديث</button>
+          <button class="btn btn-primary" id="authBtn" type="button">تسجيل الدخول بحساب Google</button>
+        </div>
+      </header>
+
+      <section class="content">
+        <div id="statusBanner" class="banner warning"></div>
+        <div id="viewContainer"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Optional local Firebase config (never committed with secrets) -->
+  <script src="firebase-config.example.js"></script>
+  <script>
+    // If firebase-config.js exists on hosting, load it dynamically to override example defaults
+    (function () {
+      var s = document.createElement("script");
+      s.src = "firebase-config.js";
+      s.async = false;
+      s.onerror = function () {};
+      document.head.appendChild(s);
+    })();
+  </script>
+  <script src="modules/i18n.js"></script>
+  <script src="modules/catalog.js"></script>
+  <script src="modules/exportUtils.js"></script>
+  <script src="modules/firebaseBridge.js"></script>
+  <script src="modules/platformControls.js"></script>
+  <script src="modules/simulationCenterUi.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
