@@ -45,9 +45,14 @@ import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldBorder
 import com.example.ui.theme.PremiumGoldDark
 import com.example.ui.theme.PremiumGoldSoft
+import com.example.ui.theme.RoleAdminRed
+import com.example.ui.theme.RoleMerchantGray
+import com.example.ui.theme.RoleTechBlue
 import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldDark
 import com.example.ui.theme.RouteEmeraldSoft
+import com.example.ui.theme.roleHeroGradient
+import com.example.ui.theme.rolePrimaryColor
 
 fun AppEdition.icon(): ImageVector = when (this) {
     AppEdition.CUSTOMER -> Icons.Rounded.DirectionsCar
@@ -64,14 +69,15 @@ fun EditionOptionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accentColor = rolePrimaryColor(edition)
     val contentColor = if (selected) MonoWhite else MaterialTheme.colorScheme.onSurface
-    val secondaryColor = if (selected) MonoWhite.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val borderColor = if (selected) PremiumGold else MaterialTheme.colorScheme.outlineVariant
-    val badgeBg = if (selected) PremiumGold.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant
-    val badgeTint = if (selected) PremiumGold else MaterialTheme.colorScheme.onSurface
+    val secondaryColor = if (selected) MonoWhite.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val borderColor = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
+    val badgeBg = if (selected) MonoWhite.copy(alpha = 0.2f) else accentColor.copy(alpha = 0.12f)
+    val badgeTint = if (selected) MonoWhite else accentColor
 
     Surface(
-        color = if (selected) MonoBlack else MaterialTheme.colorScheme.surface,
+        color = if (selected) accentColor else MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         shadowElevation = if (selected) 4.dp else 1.dp,
@@ -83,7 +89,7 @@ fun EditionOptionCard(
         Column(
             modifier = Modifier
                 .then(
-                    if (selected) Modifier.background(NagdaGradients.ObsidianGoldCard) else Modifier
+                    if (selected) Modifier.background(roleHeroGradient(edition)) else Modifier
                 )
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -197,10 +203,10 @@ fun ActiveEditionTopBar(
     modifier: Modifier = Modifier
 ) {
     val badgeColors = when (edition) {
-        AppEdition.CUSTOMER -> Triple(MonoBlack, MonoWhite, PremiumGold.copy(alpha = 0.55f))
-        AppEdition.TECHNICIAN -> Triple(RouteEmeraldSoft, RouteEmeraldDark, RouteEmerald.copy(alpha = 0.45f))
-        AppEdition.MERCHANT -> Triple(PremiumGoldSoft, PremiumGoldDark, PremiumGoldBorder)
-        AppEdition.ADMIN -> Triple(MonoBlack, PremiumGold, PremiumGold)
+        AppEdition.CUSTOMER -> Triple(MonoBlack, MonoWhite, MonoBlack)
+        AppEdition.TECHNICIAN -> Triple(RoleTechBlue, MonoWhite, RoleTechBlue)
+        AppEdition.MERCHANT -> Triple(RoleMerchantGray, MonoWhite, RoleMerchantGray)
+        AppEdition.ADMIN -> Triple(RoleAdminRed, MonoWhite, RoleAdminRed)
     }
 
     Surface(

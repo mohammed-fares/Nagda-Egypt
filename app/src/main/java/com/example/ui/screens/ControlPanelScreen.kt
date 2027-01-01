@@ -106,6 +106,7 @@ import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldBright
 import com.example.ui.theme.PremiumGoldSoft
+import com.example.ui.theme.RoleAdminRed
 import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldSoft
 
@@ -185,7 +186,7 @@ fun ControlPanelScreen(
             // Matte-black desktop/tablet sidebar matching Image 1
             if (showSidebar) {
                 Surface(
-                    color = MonoBlack,
+                    color = RoleAdminRed,
                     modifier = Modifier
                         .width(220.dp)
                         .fillMaxHeight()
@@ -193,7 +194,7 @@ fun ControlPanelScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .background(NagdaGradients.ObsidianSurface)
+                            .background(NagdaGradients.AdminRedCard)
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -295,7 +296,7 @@ fun ControlPanelScreen(
 
                         // Direct Deep Link Pill
                         Surface(
-                            color = MonoBlack,
+                            color = RoleAdminRed,
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, PremiumGold.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth()
@@ -555,7 +556,10 @@ fun ControlPanelScreen(
                                             configStore.updateDispatchSettings(slaSeconds.toInt(), autoReassign, geoLock50m)
                                             onNotify("تم حفظ وتطبيق إعدادات التوجيه (${slaSeconds.toInt()} ثانية) فوراً.")
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_dispatch_settings_button")
                                     ) {
@@ -1004,7 +1008,10 @@ fun ControlPanelScreen(
                                             )
                                         },
                                         enabled = marketingDraftState !is UiState.Loading,
-                                        colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
                                         border = BorderStroke(1.dp, PremiumGold),
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.fillMaxWidth().height(52.dp).testTag("generate_campaign_button")
@@ -1181,7 +1188,10 @@ private fun PartnerApprovalCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = onApprove,
-                    colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1.1f).height(48.dp)
                 ) {

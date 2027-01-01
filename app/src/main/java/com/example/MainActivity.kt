@@ -99,7 +99,10 @@ import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldSoft
 import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldSoft
+import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.tasks.await
@@ -140,6 +143,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // STEP 0: Ensure FirebaseApp is safely initialized before App Check, Auth, or UI.
+        ensureFirebaseInitialized(this)
+
         // STEP 1: Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
         NagdaMessagingService.ensureChannels(this)
@@ -151,6 +157,49 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             NagdaAppRoot(openAdminFromDeepLink = openAdminFromDeepLink)
+        }
+    }
+
+    private fun ensureFirebaseInitialized(context: Context) {
+        if (FirebaseApp.getApps(context).isNotEmpty()) return
+        try {
+            val initialized = FirebaseApp.initializeApp(context)
+            if (initialized != null || FirebaseApp.getApps(context).isNotEmpty()) {
+                return
+            }
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Default FirebaseApp.initializeApp failed, trying resource-backed fallback", e)
+        }
+
+        // Resource-backed fallback using google-services generated string resources (no hardcoded keys in source).
+        try {
+            fun getStringRes(name: String): String {
+                val resId = context.resources.getIdentifier(name, "string", context.packageName)
+                return if (resId != 0) context.getString(resId).trim() else ""
+            }
+            val appId = getStringRes("google_app_id")
+            val apiKey = getStringRes("google_api_key")
+            val projectId = getStringRes("project_id")
+            val storageBucket = getStringRes("google_storage_bucket")
+            val senderId = getStringRes("gcm_defaultSenderId")
+
+            if (appId.isNotEmpty() && apiKey.isNotEmpty() && projectId.isNotEmpty()) {
+                val builder = FirebaseOptions.Builder()
+                    .setApplicationId(appId)
+                    .setApiKey(apiKey)
+                    .setProjectId(projectId)
+                if (storageBucket.isNotEmpty()) builder.setStorageBucket(storageBucket)
+                if (senderId.isNotEmpty()) builder.setGcmSenderId(senderId)
+                FirebaseApp.initializeApp(context, builder.build())
+                Log.i("MainActivity", "FirebaseApp initialized via resource-backed FirebaseOptions fallback")
+            } else {
+                Log.e(
+                    "MainActivity",
+                    "Firebase string resources missing for package ${context.packageName}; verify google-services.json"
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Fallback FirebaseApp initialization failed", e)
         }
     }
 }
@@ -253,7 +302,7 @@ private fun NagdaAppRoot(openAdminFromDeepLink: Boolean = false) {
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    NagdaEgyptTheme(darkTheme = isDarkMono, isEnglish = isEnglish) {
+    NagdaEgyptTheme(darkTheme = isDarkMono, isEnglish = isEnglish, edition = selectedEdition) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -537,9 +586,9 @@ private fun NagdaMainShell(
                     Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
                         val navItemColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = if (isDarkMono) MonoBlack else MonoWhite,
-                            selectedTextColor = if (isDarkMono) PremiumGold else MonoBlack,
-                            indicatorColor = if (isDarkMono) PremiumGold else MonoBlack,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -596,9 +645,9 @@ private fun NagdaMainShell(
             ) {
                 if (isExpanded) {
                     val railColors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = if (isDarkMono) MonoBlack else MonoWhite,
-                        selectedTextColor = if (isDarkMono) PremiumGold else MonoBlack,
-                        indicatorColor = if (isDarkMono) PremiumGold else MonoBlack,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary,
                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -116,6 +116,7 @@ import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldBright
 import com.example.ui.theme.PremiumGoldSoft
 import com.example.ui.theme.RescueAmber
+import com.example.ui.theme.RoleTechBlue
 import com.example.ui.theme.RouteEmerald
 import com.example.ui.theme.RouteEmeraldDark
 import com.example.ui.theme.RouteEmeraldSoft
@@ -465,10 +466,10 @@ fun TechnicianProScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(MonoBlack),
+                                .background(RoleTechBlue),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = PremiumGold, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = MonoWhite, modifier = Modifier.size(26.dp))
                         }
                         Column {
                             Text(
@@ -545,16 +546,16 @@ fun TechnicianProScreen(
             val balance = profile?.walletBalanceEgp ?: 2850L
             val pendingEscrow = openTickets.sumOf { it.dispatchFeeEgp }
             Card(
-                colors = CardDefaults.cardColors(containerColor = MonoBlack),
+                colors = CardDefaults.cardColors(containerColor = RoleTechBlue),
                 shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.5.dp, PremiumGold),
+                border = BorderStroke(1.5.dp, PremiumGold.copy(alpha = 0.7f)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth().testTag("tech_gold_wallet_card")
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(NagdaGradients.ObsidianGoldCard)
+                        .background(NagdaGradients.TechnicianBlueCard)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {

@@ -217,7 +217,7 @@ class NagdaViewModel(
             }.stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
+                initialValue = UiState.Success(emptyList())
             )
         } else {
             sosRequestsState
@@ -556,6 +556,22 @@ class NagdaViewModel(
         mediaSummary: String? = null,
         obdCodes: String? = null
     ) {
+        val ongoingStatuses = setOf(
+            SosStatus.WAITING,
+            SosStatus.SEARCHING,
+            SosStatus.ASSIGNED,
+            SosStatus.ACCEPTED,
+            SosStatus.ARRIVED,
+            SosStatus.IN_PROGRESS
+        )
+        val existingOngoing = ((displaySosRequestsState.value as? UiState.Success)?.data
+            ?: (sosRequestsState.value as? UiState.Success)?.data)
+            ?.firstOrNull { it.statusEnum in ongoingStatuses }
+        if (existingOngoing != null) {
+            _snackbarEvents.tryEmit("لديك طلب إغاثة قائم بالفعل (${existingOngoing.statusEnum.labelAr}). لا يمكنك إنشاء طلب جديد حتى انتهاء أو إلغاء الطلب الحالي.")
+            return
+        }
+
         val lockKey = "create_sos"
         if (!tryAcquireActionLock(lockKey)) {
             _snackbarEvents.tryEmit("جاري إرسال بلاغ الاستغاثة بالفعل، يرجى الانتظار.")

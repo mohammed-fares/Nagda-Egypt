@@ -30,7 +30,8 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
 
     private val profileFlow = MutableStateFlow(loadProfile())
     private val vehiclesFlow = MutableStateFlow(loadVehicles())
-    private val sosFlow = MutableStateFlow(loadSosRequests())
+    // Start with empty SOS requests on launch so no default technician appears before a customer requests help.
+    private val sosFlow = MutableStateFlow<List<SosRequest>>(emptyList())
     private val chatFlow = MutableStateFlow(loadChatMessages())
     private val campaignsFlow = MutableStateFlow(loadCampaigns())
     private val txFlow = MutableStateFlow(loadTransactions())
@@ -167,6 +168,20 @@ class LocalGuestRepository(context: Context) : NagdaDataSource {
         mediaSummary: String?,
         obdCodes: String?
     ): Result<String> {
+        val ongoingStatuses = setOf(
+            SosStatus.WAITING,
+            SosStatus.SEARCHING,
+            SosStatus.ASSIGNED,
+            SosStatus.ACCEPTED,
+            SosStatus.ARRIVED,
+            SosStatus.IN_PROGRESS
+        )
+        val existingOngoing = sosFlow.value.firstOrNull { it.statusEnum in ongoingStatuses }
+        if (existingOngoing != null) {
+            return Result.failure(
+                IllegalStateException("لديك طلب إغاثة جارٍ بالفعل (${existingOngoing.statusEnum.labelAr}). لا يمكنك إنشاء طلب جديد قبل إغلاق الطلب الحالي.")
+            )
+        }
         val district = CAIRO_DISTRICTS.firstOrNull { it.nameAr == districtName } ?: CAIRO_DISTRICTS.first()
         val id = newId("sos")
         val ticket = SosRequest(

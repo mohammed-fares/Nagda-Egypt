@@ -174,6 +174,17 @@ private val QUICK_FAULTS = listOf(
     FaultChipItem("ونش إنقاذ", Icons.Rounded.LocalShipping)
 )
 
+private fun specialistTitleForFault(faultCategory: String): String = when {
+    faultCategory.contains("بطارية") -> "فني كهرباء وبطاريات"
+    faultCategory.contains("ميكانيكا") -> "فني ميكانيكا سيارات"
+    faultCategory.contains("كاوتش") || faultCategory.contains("إطار") -> "فني كاوتش وبنشر"
+    faultCategory.contains("سخونة") || faultCategory.contains("حرارة") || faultCategory.contains("تبريد") -> "فني تبريد ومحرك"
+    faultCategory.contains("كهرباء") -> "فني كهرباء سيارات"
+    faultCategory.contains("بنزين") || faultCategory.contains("وقود") -> "فني تزويد وقود وطوارئ"
+    faultCategory.contains("ونش") -> "سائق ونش إنقاذ"
+    else -> "فني صيانة طرق (${faultCategory.ifBlank { "طوارئ" }})"
+}
+
 @Composable
 fun CustomerSosScreen(
     selectedDistrict: String,
@@ -235,14 +246,14 @@ fun CustomerSosScreen(
             it.statusEnum == SosStatus.ARRIVED ||
             it.statusEnum == SosStatus.IN_PROGRESS
     }
-    val hasActiveSos = activeTicket != null || searchingTicket != null || waitingTicket != null
+    val hasOngoingSos = waitingTicket != null || searchingTicket != null || activeTicket != null
     val latestCompleted = sosRequests.firstOrNull { it.statusEnum == SosStatus.COMPLETED }
     val latestInvoice = remember(invoices, latestCompleted?.id) {
         latestCompleted?.let { done -> invoices.firstOrNull { it.ticketId == done.id } }
     }
 
-    LaunchedEffect(hasActiveSos) {
-        if (hasActiveSos) {
+    LaunchedEffect(hasOngoingSos) {
+        if (hasOngoingSos) {
             showSmartDiagnosis = false
         }
     }
@@ -418,8 +429,8 @@ fun CustomerSosScreen(
         return
     }
 
-    // Full-screen Step 1 of 2 Smart Diagnosis Screen (strictly blocked while an active SOS exists)
-    if (showSmartDiagnosis && !hasActiveSos) {
+    // Full-screen Step 1 of 2 Smart Diagnosis Screen (strictly blocked while an ongoing SOS exists)
+    if (showSmartDiagnosis && !hasOngoingSos) {
         SmartDiagnosisScreen(
             activeVehicleLabel = activeVehicleLabel,
             selectedFault = selectedFault,
@@ -588,8 +599,8 @@ fun CustomerSosScreen(
             }
         }
 
-        // Hide Hold-to-SOS centerpiece completely while an active SOS operation is in progress
-        if (!hasActiveSos) {
+        // Hide Hold-to-SOS centerpiece completely while an ongoing SOS operation is in progress
+        if (!hasOngoingSos) {
             item {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -612,7 +623,7 @@ fun CustomerSosScreen(
             // Clear active-operation lock banner explaining new SOS requests are hidden until completion
             item {
                 Surface(
-                    color = MonoBlack,
+                    color = MaterialTheme.colorScheme.primary,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.2.dp, PremiumGold.copy(alpha = 0.65f)),
                     modifier = Modifier
@@ -776,7 +787,10 @@ fun CustomerSosScreen(
                                     )
                                 )
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             shape = RoundedCornerShape(50.dp),
                             modifier = Modifier.weight(1.1f).height(48.dp).testTag("detect_gps_button")
                         ) {
@@ -826,8 +840,8 @@ fun CustomerSosScreen(
                                 onClick = { onSelectDistrict(district.nameAr) },
                                 label = { Text(district.nameAr) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MonoBlack,
-                                    selectedLabelColor = MonoWhite
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier.testTag("district_chip_${district.nameAr}")
                             )
@@ -837,8 +851,8 @@ fun CustomerSosScreen(
             }
         }
 
-        // Strictly hide new SOS / diagnosis triggers while an active SOS operation exists
-        if (!hasActiveSos) {
+        // Strictly hide new SOS / diagnosis triggers while an ongoing SOS operation exists
+        if (!hasOngoingSos) {
             // Quick Fault Chips Row (Image 1)
             item {
                 Row(
@@ -860,9 +874,9 @@ fun CustomerSosScreen(
                             },
                             label = { Text(item.label, fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MonoBlack,
-                                selectedLabelColor = MonoWhite,
-                                selectedLeadingIconColor = MonoWhite
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("fault_chip_${item.label}")
                         )
@@ -933,8 +947,11 @@ fun CustomerSosScreen(
                                 showSmartDiagnosis = true
                             }
                         },
-                        enabled = activeTicket == null,
-                        colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                        enabled = !hasOngoingSos,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("open_smart_diagnosis_button")
                     ) {
@@ -1289,10 +1306,13 @@ private fun ActiveSosTrackingCard(
     onOpenMapClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val techProfile = remember(context, ticket.assignedTechName) {
+    val assignedSpecialty = remember(ticket.faultCategory) {
+        specialistTitleForFault(ticket.faultCategory)
+    }
+    val techProfile = remember(context, ticket.assignedTechName, assignedSpecialty) {
         ExtendedProfileStore(context).load(
             edition = AppEdition.TECHNICIAN,
-            fallbackName = ticket.assignedTechName ?: "فني ميكانيكا معتمد",
+            fallbackName = ticket.assignedTechName ?: assignedSpecialty,
             fallbackContact = "",
             fallbackDistrict = ticket.district
         )
@@ -1484,14 +1504,15 @@ private fun ActiveSosTrackingCard(
                         }
                         Column {
                             Text(
-                                text = ticket.assignedTechName ?: "فني ميكانيكا معتمد",
+                                text = ticket.assignedTechName ?: assignedSpecialty,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "فني معتمد • ${techProfile.techExperienceYears.ifBlank { "معتمد" }} • ★ $techRatingAvg",
+                                text = "$assignedSpecialty • ${techProfile.techExperienceYears.ifBlank { "معتمد" }} • ★ $techRatingAvg",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("active_tech_specialty_label")
                             )
                         }
                     }
@@ -1508,13 +1529,13 @@ private fun ActiveSosTrackingCard(
                             }
                         }
                         Surface(
-                            color = MonoBlack,
+                            color = MaterialTheme.colorScheme.primary,
                             shape = CircleShape,
                             onClick = onChatClick,
                             modifier = Modifier.size(48.dp).testTag("open_chat_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Chat, contentDescription = "محادثة", tint = MonoWhite, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Chat, contentDescription = "محادثة", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -1538,7 +1559,7 @@ private fun ActiveSosTrackingCard(
                             ) {
                                 Icon(Icons.Rounded.Verified, contentDescription = null, tint = RouteEmerald, modifier = Modifier.size(16.dp))
                                 Text(
-                                    text = "خبرات وتخصصات الفني المختص (${techProfile.techSpecialty})",
+                                    text = "خبرات وتخصصات الفني المختص ($assignedSpecialty)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = RouteEmeraldDark,
                                     fontWeight = FontWeight.ExtraBold

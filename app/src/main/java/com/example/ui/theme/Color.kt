@@ -88,10 +88,43 @@ val DarkOutline = MonoGraphite
 val DarkTextPrimary = Color(0xFFF5F6F8)
 val DarkTextSecondary = MonoSilver
 
+// Role-Specific Edition Palettes
+val RoleCustomerPrimary = MonoBlack               // Customer: Black (#111111)
+val RoleCustomerDeep = Color(0xFF0A0B0D)
+val RoleCustomerContainer = MonoSoftGray
+
+val RoleTechBlue = Color(0xFF1D4ED8)              // Technician / Mechanic: Blue
+val RoleTechBlueBright = Color(0xFF3B82F6)
+val RoleTechBlueDeep = Color(0xFF1E3A8A)
+val RoleTechBlueSoft = Color(0xFFDBEAFE)
+val RoleTechBlueLightDarkMode = Color(0xFF60A5FA)
+
+val RoleMerchantGray = Color(0xFF374151)          // Merchant: Dark Gray
+val RoleMerchantGrayDeep = Color(0xFF1F2937)
+val RoleMerchantGraySoft = Color(0xFFE5E7EB)
+val RoleMerchantGrayLightDarkMode = Color(0xFFD1D5DB)
+
+val RoleAdminRed = Color(0xFFDC2626)              // Admin: Red
+val RoleAdminRedDeep = Color(0xFF991B1B)
+val RoleAdminRedSoft = Color(0xFFFEE2E2)
+val RoleAdminRedLightDarkMode = Color(0xFFF87171)
+
 // Reusable Signature Gradient Brushes (Matches Reference Attachments)
 object NagdaGradients {
     val ObsidianGoldCard: Brush = Brush.linearGradient(
         colors = listOf(Color(0xFF101114), Color(0xFF1B1B1D), MonoObsidianWarm)
+    )
+
+    val TechnicianBlueCard: Brush = Brush.linearGradient(
+        colors = listOf(Color(0xFF0F1E4A), RoleTechBlueDeep, RoleTechBlue)
+    )
+
+    val MerchantGrayCard: Brush = Brush.linearGradient(
+        colors = listOf(Color(0xFF181C22), RoleMerchantGrayDeep, RoleMerchantGray)
+    )
+
+    val AdminRedCard: Brush = Brush.linearGradient(
+        colors = listOf(Color(0xFF450A0A), RoleAdminRedDeep, RoleAdminRed)
     )
 
     val ObsidianSurface: Brush = Brush.verticalGradient(

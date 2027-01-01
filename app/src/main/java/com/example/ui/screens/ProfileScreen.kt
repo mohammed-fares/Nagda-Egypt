@@ -109,6 +109,8 @@ import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.PremiumGold
 import com.example.ui.theme.PremiumGoldBright
 import com.example.ui.theme.RouteEmerald
+import com.example.ui.theme.roleHeroGradient
+import com.example.ui.theme.rolePrimaryColor
 
 private val CONTACT_METHODS = listOf("واتساب", "مكالمة", "SMS", "بريد إلكتروني")
 private val CUSTOMER_PAYMENT_METHODS = listOf("كاش", "إنستاباي", "فودافون كاش", "بطاقة بنكية")
@@ -227,7 +229,7 @@ fun ProfileScreen(
         // Profile Header Card
         item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MonoBlack),
+                colors = CardDefaults.cardColors(containerColor = rolePrimaryColor(edition)),
                 shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.3.dp, PremiumGold.copy(alpha = 0.7f)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
@@ -236,7 +238,7 @@ fun ProfileScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(NagdaGradients.ObsidianGoldCard)
+                        .background(roleHeroGradient(edition))
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -300,23 +302,6 @@ fun ProfileScreen(
                                     color = PremiumGoldBright
                                 )
                             }
-                        }
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            border = BorderStroke(1.dp, EmergencyRed.copy(alpha = 0.78f)),
-                            shape = RoundedCornerShape(50.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("sign_out_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                tint = EmergencyRed,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("خروج", color = MonoWhite, fontWeight = FontWeight.Bold)
                         }
                     }
                     if (isGuestMode) {

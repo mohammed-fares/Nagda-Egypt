@@ -291,6 +291,26 @@ class NagdaRepository(private val db: FirebaseFirestore) : NagdaDataSource {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/sosRequests"
         return try {
             val uid = requireUserId()
+            val ongoingStatusNames = listOf(
+                SosStatus.WAITING.name,
+                SosStatus.SEARCHING.name,
+                SosStatus.ASSIGNED.name,
+                SosStatus.ACCEPTED.name,
+                SosStatus.ARRIVED.name,
+                SosStatus.IN_PROGRESS.name
+            )
+            val existingOngoing = db.collection("users").document(uid)
+                .collection("sosRequests")
+                .whereIn("status", ongoingStatusNames)
+                .limit(1)
+                .get()
+                .await()
+            if (!existingOngoing.isEmpty) {
+                val activeStatus = existingOngoing.documents.firstOrNull()?.getString("status").orEmpty()
+                return Result.failure(
+                    IllegalStateException("لديك طلب إغاثة جارٍ بالفعل ($activeStatus). لا يمكنك إنشاء طلب جديد قبل انتهاء أو إلغاء الطلب الحالي.")
+                )
+            }
             val district = CAIRO_DISTRICTS.firstOrNull { it.nameAr == districtName } ?: CAIRO_DISTRICTS.first()
             val docRef = db.collection("users").document(uid).collection("sosRequests").document()
             docPath = docRef.path

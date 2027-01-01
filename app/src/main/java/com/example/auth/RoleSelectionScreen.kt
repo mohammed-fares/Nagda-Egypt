@@ -51,6 +51,8 @@ import com.example.ui.theme.MonoOffWhite
 import com.example.ui.theme.MonoWhite
 import com.example.ui.theme.NagdaGradients
 import com.example.ui.theme.PremiumGold
+import com.example.ui.theme.roleHeroGradient
+import com.example.ui.theme.rolePrimaryColor
 
 private data class RoleCardSpec(
     val edition: AppEdition,
@@ -180,20 +182,20 @@ private fun RoleSelectionCard(
     spec: RoleCardSpec,
     onClick: () -> Unit
 ) {
-    val contentColor = if (spec.isPrimaryHighlighted) MonoWhite else MonoBlack
-    val badgeBg = if (spec.isPrimaryHighlighted) PremiumGold.copy(alpha = 0.22f) else MonoBlack
+    val accentColor = rolePrimaryColor(spec.edition)
+    val contentColor = MonoWhite
+    val badgeBg = MonoWhite.copy(alpha = 0.18f)
     val badgeIconTint = if (spec.isPrimaryHighlighted) PremiumGold else MonoWhite
-    val border = if (spec.isPrimaryHighlighted) {
-        BorderStroke(1.2.dp, PremiumGold.copy(alpha = 0.72f))
-    } else {
-        BorderStroke(1.dp, MonoBorderLight)
-    }
+    val border = BorderStroke(
+        width = if (spec.isPrimaryHighlighted) 1.4.dp else 1.dp,
+        color = if (spec.isPrimaryHighlighted) PremiumGold.copy(alpha = 0.72f) else accentColor
+    )
 
     Surface(
-        color = if (spec.isPrimaryHighlighted) MonoBlack else MonoWhite,
+        color = accentColor,
         shape = RoundedCornerShape(18.dp),
         border = border,
-        shadowElevation = if (spec.isPrimaryHighlighted) 5.dp else 1.dp,
+        shadowElevation = if (spec.isPrimaryHighlighted) 5.dp else 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .height(74.dp)
@@ -203,9 +205,7 @@ private fun RoleSelectionCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (spec.isPrimaryHighlighted) Modifier.background(NagdaGradients.ObsidianGoldCard) else Modifier
-                )
+                .background(roleHeroGradient(spec.edition))
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)

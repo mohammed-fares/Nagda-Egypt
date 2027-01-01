@@ -404,7 +404,10 @@ fun MerchantPosScreen(
                                                     "PENDING" -> {
                                                         Button(
                                                             onClick = { onUpdateOrderStatus(mId, oId, "ACCEPTED") },
-                                                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                                            ),
                                                             modifier = Modifier.weight(1f).height(48.dp)
                                                         ) { Text("قبول وتجهيز") }
                                                         OutlinedButton(
@@ -591,7 +594,10 @@ fun MerchantPosScreen(
                                                     catalogStore.addSaleRevenue((p * 0.1).toInt().coerceAtLeast(35))
                                                     onNotify("تم إرسال عرض السعر (${formatMerchantMoney(p, currencyCode)} - $curCondition) للورشة فوراً ✓")
                                                 },
-                                                colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
                                                 shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier.weight(1f).height(52.dp).testTag("merchant_available_${req.id}")
                                             ) {

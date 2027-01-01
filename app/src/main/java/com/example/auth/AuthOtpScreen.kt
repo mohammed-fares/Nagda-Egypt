@@ -838,7 +838,10 @@ fun AuthOtpScreen(
                                 else submitEmailAuth()
                             },
                             enabled = !isBusy && busyProvider == null,
-                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -913,7 +916,10 @@ fun AuthOtpScreen(
                             onClick = { triggerSocialSignIn(SocialAuthProvider.APPLE) },
                             enabled = !isBusy && busyProvider == null,
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack, contentColor = MonoWhite),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag(SocialAuthProvider.APPLE.testTag)
                         ) {
                             if (busyProvider == SocialAuthProvider.APPLE) {
